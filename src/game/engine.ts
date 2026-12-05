@@ -3,90 +3,125 @@
 import {
   TIERS, MILESTONE_EVERY, LEARNING_RATE, RACKS, TRICKS, TRICKS_UNLOCK_AT, RETRAIN_AT, wisdomFor,
   ALBUM_BONUS_PER_CAPABILITY, TRAITS, TRAIT_STRENGTH, WISDOM_TREE, OFFLINE, WARM_START, TAP_TOKENS,
-  MODEL_NAMES,
-  type TrickId, type TraitId, type WisdomId,
+  MODEL_NAMES, IDEAS_EXPONENT, NEOLAB_AT, NEOLAB_STEP, inspirationFor, LAB_UPGRADES, LAB_NAMES,
+  type TrickId, type TraitId, type WisdomId, type LabId,
 } from "./config";
 
 export interface Tier { bought: number; amount: number }
 export interface Ancestor { name: string; trait: TraitId; capability: number }
 
 export interface GameState {
-  version: 1;
+  version: 2;
+  // ----- this run -----
   tokens: number;
   earnedThisRun: number;
+  ideasSpent: number;
   runSeconds: number;
   tiers: Tier[];
   tricks: TrickId[];
   lrLevel: number;
-  racks: number; // permanent
-  wisdom: number; // unspent, permanent
-  wisdomEarned: number; // lifetime total
-  tree: WisdomId[]; // permanent
-  album: Ancestor[]; // permanent
   model: { name: string; trait: TraitId | null };
-  teacher: number | null; // index into album
   traitChoices: TraitId[] | null; // set while the player is picking a trait
+  // ----- this lab (reset by founding a Neolab) -----
+  racks: number;
+  wisdom: number; // unspent
+  wisdomEarned: number; // earned in this lab
+  tree: WisdomId[];
+  treeLevels: Partial<Record<WisdomId, number>>; // repeatable Wisdom upgrades
+  album: Ancestor[];
+  teacher: number | null; // index into album
+  autoGraduate: boolean;
+  bestRun: number; // most Tokens earned in one run in this lab
+  // ----- forever -----
+  inspiration: number; // unspent
+  lab: LabId[];
+  labLevels: Partial<Record<LabId, number>>;
+  labsFounded: number;
   lastSeen: number; // ms timestamp, set by the caller
   totalSeconds: number;
 }
 
 export function newGame(now = 0): GameState {
-  const s: GameState = {
-    version: 1, tokens: 10, earnedThisRun: 0, runSeconds: 0,
+  return {
+    version: 2, tokens: 10, earnedThisRun: 0, ideasSpent: 0, runSeconds: 0,
     tiers: TIERS.map(() => ({ bought: 0, amount: 0 })),
-    tricks: [], lrLevel: 0, racks: 0, wisdom: 0, wisdomEarned: 0, tree: [], album: [],
-    model: { name: MODEL_NAMES[0], trait: null }, teacher: null, traitChoices: null,
+    tricks: [], lrLevel: 0,
+    model: { name: MODEL_NAMES[0], trait: null }, traitChoices: null,
+    racks: 0, wisdom: 0, wisdomEarned: 0, tree: [], treeLevels: {}, album: [], teacher: null,
+    autoGraduate: true, bestRun: 0,
+    inspiration: 0, lab: [], labLevels: {}, labsFounded: 0,
     lastSeen: now, totalSeconds: 0,
   };
-  return s;
 }
 
-// ---------- derived values ----------
+// ---------- ownership helpers ----------
 
 const has = (s: GameState, id: TrickId) => s.tricks.includes(id);
 export const hasTree = (s: GameState, id: WisdomId) => s.tree.includes(id);
+export const treeLevel = (s: GameState, id: WisdomId) => s.treeLevels[id] ?? 0;
+export const hasLab = (s: GameState, id: LabId) => s.lab.includes(id);
+export const labLevel = (s: GameState, id: LabId) => s.labLevels[id] ?? 0;
 
 /** Combined strength of a trait from the current model, the Teacher and the other ancestors. */
 export function traitStrength(s: GameState, id: TraitId): number {
   let k = s.model.trait === id ? TRAIT_STRENGTH.current : 0;
+  const teacher = hasTree(s, "strongteacher") ? 1 : TRAIT_STRENGTH.teacher;
   s.album.forEach((a, i) => {
-    if (a.trait === id) k += i === s.teacher ? TRAIT_STRENGTH.teacher : TRAIT_STRENGTH.ancestor;
+    if (a.trait === id) k += i === s.teacher ? teacher : TRAIT_STRENGTH.ancestor;
   });
   return k;
 }
+
+// ---------- derived values ----------
 
 export const capability = (s: GameState) => (s.earnedThisRun < 1 ? 0 : Math.log10(s.earnedThisRun));
 
 export function albumMultiplier(s: GameState): number {
   const sum = s.album.reduce((t, a) => t + a.capability, 0);
-  return 1 + sum * ALBUM_BONUS_PER_CAPABILITY * (hasTree(s, "album") ? 1.5 : 1);
+  const boost = (hasTree(s, "album") ? 1.5 : 1) * (1 + 0.25 * treeLevel(s, "memories"));
+  return 1 + sum * ALBUM_BONUS_PER_CAPABILITY * boost;
 }
 
+/**
+ * Racks add to the multiplier rather than compounding. Compounding Racks scale with a power
+ * of the previous run's Tokens, which made each run's peak a power of the last one's and
+ * runs blew up double-exponentially.
+ */
 export function rackMultiplier(s: GameState): number {
-  const per = RACKS.multPerRack * (has(s, "distill") ? 1 + 0.01 * s.lrLevel : 1);
-  return Math.pow(per, s.racks);
+  const per = hasTree(s, "lasting") ? RACKS.lastingAdd : RACKS.addPerRack;
+  return (1 + per * s.racks) * (has(s, "distill") ? 1 + 0.01 * s.lrLevel : 1);
 }
+
+export const lrPerLevel = (s: GameState) =>
+  hasLab(s, "openoffice") ? LEARNING_RATE.openOfficeSpeed : LEARNING_RATE.speedPerLevel;
 
 export const speed = (s: GameState) =>
-  Math.pow(LEARNING_RATE.speedPerLevel, s.lrLevel) *
+  Math.pow(lrPerLevel(s), s.lrLevel) *
   (hasTree(s, "warm") && s.runSeconds < WARM_START.seconds ? WARM_START.speed : 1);
 
-export const globalMultiplier = (s: GameState) => rackMultiplier(s) * albumMultiplier(s);
+/** Boosts that apply to Token output only (applying them per tier would compound through the cascade). */
+export const globalMultiplier = (s: GameState) =>
+  rackMultiplier(s) * albumMultiplier(s) *
+  (1 + treeLevel(s, "roots")) * Math.pow(3, labLevel(s, "alumni"));
 
-/** Output multiplier for tier i (0-based), excluding global speed. */
+export const milestoneEvery = (s: GameState) => (has(s, "bigbatch") ? 20 : MILESTONE_EVERY);
+
+const TIER_TRICK: Partial<Record<number, TrickId>> = {
+  0: "coffee", 1: "flashcards", 2: "rubberduck", 3: "officehours", 4: "peerreview", 5: "dreamjournal", 6: "stargazing",
+};
+
+/** Output multiplier for tier i (0-based), excluding speed. */
 export function tierMultiplier(s: GameState, i: number): number {
   const t = s.tiers[i];
   // Milestones add +100% each (×2, ×3, ×4...). Doubling would compound through the cascade.
-  let m = 1 + Math.floor(t.bought / MILESTONE_EVERY);
-  if (i === 0 && has(s, "coffee")) m *= 2;
-  if (i === 1 && has(s, "flashcards")) m *= 2;
+  let m = 1 + Math.floor(t.bought / milestoneEvery(s));
+  const trick = TIER_TRICK[i];
+  if (trick && has(s, trick)) m *= 2;
   if (has(s, "attention")) m *= 1 + 0.01 * t.bought;
   if (has(s, "curriculum") && i + 1 < s.tiers.length) m *= 1 + 0.05 * Math.floor(s.tiers[i + 1].bought / 10);
   if (i >= 4 && has(s, "muses")) m *= 3;
   if (i === 0) m *= 1 + 2 * traitStrength(s, "curious");
   if (i >= 4) m *= 1 + traitStrength(s, "dreamy");
-  // Global boosts (Racks, Family Album) apply to Token output only. Applying them to every
-  // tier would compound once per tier of the cascade and make growth run away.
   if (i === 0) m *= globalMultiplier(s);
   return m;
 }
@@ -95,10 +130,38 @@ export function tierMultiplier(s: GameState, i: number): number {
 export function tierOutput(s: GameState, i: number): number {
   let out = s.tiers[i].amount * TIERS[i].rate * tierMultiplier(s, i) * speed(s);
   if (i === 0 && has(s, "synthetic")) out *= Math.max(1, Math.log10(Math.max(1, s.tokens)));
+  if (i === 0 && out > 1) out = Math.pow(out, scalingPower(s));
   return out;
 }
 
+/** Scaling Laws: Token output is raised to this power. */
+export const scalingPower = (s: GameState) => 1 + 0.05 * labLevel(s, "scaling");
+
+export const endowmentWisdom = (s: GameState) => {
+  const l = labLevel(s, "endowment");
+  return l === 0 ? 0 : 50 * Math.pow(2, l - 1);
+};
+
 export const tokensPerSecond = (s: GameState) => tierOutput(s, 0);
+
+// ---------- Ideas ----------
+
+export const ideasMultiplier = (s: GameState) =>
+  (hasTree(s, "quickstudy") ? 1.5 : 1) * Math.pow(1.25, treeLevel(s, "curiousminds")) *
+  Math.pow(1.5, labLevel(s, "ideafactory"));
+
+const giftIdeas = (s: GameState) => (hasTree(s, "gifts") ? 10 : 0);
+
+/** Ideas earned so far this run, from Tokens earned (spending Tokens never lowers it). */
+export const ideasEarned = (s: GameState) =>
+  Math.floor(ideasMultiplier(s) * Math.pow(Math.max(0, s.earnedThisRun), IDEAS_EXPONENT)) + giftIdeas(s);
+export const ideas = (s: GameState) => Math.max(0, ideasEarned(s) - s.ideasSpent);
+
+/** Tokens earned this run at which the next Idea arrives. */
+export function tokensForNextIdea(s: GameState): number {
+  const next = ideasEarned(s) - giftIdeas(s) + 1;
+  return Math.pow(next / ideasMultiplier(s), 1 / IDEAS_EXPONENT);
+}
 
 // ---------- costs ----------
 
@@ -108,9 +171,19 @@ function growth(s: GameState, i: number): number {
 }
 export const tierCost = (s: GameState, i: number) => TIERS[i].baseCost * Math.pow(growth(s, i), s.tiers[i].bought);
 export const lrCost = (s: GameState) =>
-  LEARNING_RATE.baseCost * Math.pow(LEARNING_RATE.costGrowth, s.lrLevel) *
-  Math.max(0.2, 1 - 0.2 * traitStrength(s, "studious"));
-export const rackCost = (s: GameState) => RACKS.baseCost * Math.pow(RACKS.costGrowth, s.racks);
+  Math.ceil(LEARNING_RATE.baseCost * Math.pow(LEARNING_RATE.costGrowth, s.lrLevel) *
+  Math.max(0.2, 1 - 0.2 * traitStrength(s, "studious")));
+export const rackCost = (s: GameState) =>
+  RACKS.baseCost * Math.pow(hasLab(s, "hardware") ? RACKS.cheapGrowth : RACKS.costGrowth, s.racks);
+
+export function wisdomCost(s: GameState, id: WisdomId): number {
+  const def = WISDOM_TREE.find((w) => w.id === id)!;
+  return def.costGrowth ? def.cost * Math.pow(def.costGrowth, treeLevel(s, id)) : def.cost;
+}
+export function labCost(s: GameState, id: LabId): number {
+  const def = LAB_UPGRADES.find((w) => w.id === id)!;
+  return def.costGrowth ? def.cost * Math.pow(def.costGrowth, labLevel(s, id)) : def.cost;
+}
 
 // ---------- unlocks ----------
 
@@ -119,13 +192,24 @@ export const tierUnlocked = (s: GameState, i: number) =>
 export const tricksUnlocked = (s: GameState) => s.earnedThisRun >= TRICKS_UNLOCK_AT || s.tricks.length > 0;
 export const racksUnlocked = (s: GameState) => s.earnedThisRun >= RACKS.unlockAt || s.racks > 0;
 export const canRetrain = (s: GameState) => s.earnedThisRun >= RETRAIN_AT;
-export const wisdomGain = (s: GameState) => wisdomFor(s.earnedThisRun);
+export const wisdomGain = (s: GameState) => wisdomFor(s.earnedThisRun) * Math.pow(2, labLevel(s, "founders"));
+export const neolabTarget = (s: GameState) => NEOLAB_AT * Math.pow(NEOLAB_STEP, s.labsFounded);
+export const canFoundNeolab = (s: GameState) => Math.max(s.bestRun, s.earnedThisRun) >= neolabTarget(s);
+export const neolabUnlocked = (s: GameState) => canFoundNeolab(s) || s.labsFounded > 0;
+/** Counts the Wisdom the current run would add, so the preview matches what you get. */
+export const inspirationGain = (s: GameState) =>
+  canFoundNeolab(s) ? inspirationFor(s.wisdomEarned + (canRetrain(s) ? wisdomGain(s) : 0)) : 0;
 
 // ---------- actions ----------
 
 function spend(s: GameState, cost: number): boolean {
   if (s.tokens < cost) return false;
   s.tokens -= cost;
+  return true;
+}
+function spendIdeas(s: GameState, cost: number): boolean {
+  if (ideas(s) < cost) return false;
+  s.ideasSpent += cost;
   return true;
 }
 
@@ -154,13 +238,13 @@ export function buyTierMax(s: GameState, i: number): number {
 
 export function buyTrick(s: GameState, id: TrickId): boolean {
   const def = TRICKS.find((t) => t.id === id)!;
-  if (has(s, id) || !tricksUnlocked(s) || !spend(s, def.cost)) return false;
+  if (has(s, id) || !tricksUnlocked(s) || !spendIdeas(s, def.cost)) return false;
   s.tricks.push(id);
   return true;
 }
 
 export function buyLearningRate(s: GameState): boolean {
-  if (!tricksUnlocked(s) || !spend(s, lrCost(s))) return false;
+  if (!tricksUnlocked(s) || !spendIdeas(s, lrCost(s))) return false;
   s.lrLevel++;
   return true;
 }
@@ -178,12 +262,38 @@ export function tap(s: GameState): number {
   return gain;
 }
 
-export function buyWisdom(s: GameState, id: WisdomId): boolean {
+export function canBuyWisdom(s: GameState, id: WisdomId): boolean {
   const def = WISDOM_TREE.find((w) => w.id === id)!;
-  if (hasTree(s, id) || s.wisdom < def.cost) return false;
+  if (!def.costGrowth && hasTree(s, id)) return false;
   if (def.requires && !hasTree(s, def.requires)) return false;
-  s.wisdom -= def.cost;
-  s.tree.push(id);
+  return s.wisdom >= wisdomCost(s, id);
+}
+
+export function buyWisdom(s: GameState, id: WisdomId): boolean {
+  if (!canBuyWisdom(s, id)) return false;
+  const def = WISDOM_TREE.find((w) => w.id === id)!;
+  s.wisdom -= wisdomCost(s, id);
+  if (def.costGrowth) s.treeLevels[id] = treeLevel(s, id) + 1;
+  else s.tree.push(id);
+  return true;
+}
+
+export function canBuyLab(s: GameState, id: LabId): boolean {
+  const def = LAB_UPGRADES.find((w) => w.id === id)!;
+  if (!def.costGrowth && hasLab(s, id)) return false;
+  if (def.maxLevel !== undefined && labLevel(s, id) >= def.maxLevel) return false;
+  return s.inspiration >= labCost(s, id);
+}
+
+export function buyLab(s: GameState, id: LabId): boolean {
+  if (!canBuyLab(s, id)) return false;
+  const def = LAB_UPGRADES.find((w) => w.id === id)!;
+  s.inspiration -= labCost(s, id);
+  if (def.costGrowth) s.labLevels[id] = labLevel(s, id) + 1;
+  else {
+    s.lab.push(id);
+    if (id === "seed") applySeedFunding(s);
+  }
   return true;
 }
 
@@ -194,24 +304,67 @@ export function retrain(s: GameState, rng: () => number = Math.random): number {
   s.album.push({ name: s.model.name, trait: s.model.trait ?? "curious", capability: capability(s) });
   s.wisdom += gain;
   s.wisdomEarned += gain;
+  s.bestRun = Math.max(s.bestRun, s.earnedThisRun);
   resetRun(s);
-  s.model = { name: MODEL_NAMES[s.album.length % MODEL_NAMES.length] + (s.album.length >= MODEL_NAMES.length ? ` ${Math.floor(s.album.length / MODEL_NAMES.length) + 1}` : ""), trait: null };
+  s.model = { name: modelName(s.album.length + s.labsFounded * 7), trait: null };
   s.traitChoices = drawTraits(hasTree(s, "draft") ? 4 : 3, rng);
   return gain;
 }
 
+function modelName(n: number): string {
+  const base = MODEL_NAMES[n % MODEL_NAMES.length];
+  return n >= MODEL_NAMES.length ? `${base} ${Math.floor(n / MODEL_NAMES.length) + 1}` : base;
+}
+
+export const labName = (s: GameState) => LAB_NAMES[s.labsFounded % LAB_NAMES.length];
+
 function resetRun(s: GameState) {
   const keepLr = hasTree(s, "muscle") ? Math.floor(s.lrLevel * 0.1) : 0;
-  s.tokens = 10;
+  s.tokens = hasTree(s, "pretrained") ? 1e4 : 10;
   s.earnedThisRun = 0;
+  s.ideasSpent = 0;
   s.runSeconds = 0;
   s.tiers = TIERS.map(() => ({ bought: 0, amount: 0 }));
   s.tricks = hasTree(s, "keepcoffee") ? s.tricks.filter((t) => t === "coffee" || t === "flashcards") : [];
   s.lrLevel = keepLr;
   if (hasTree(s, "headstart")) {
     s.tiers[0] = { bought: 10, amount: 10 };
-    s.tokens = 100;
+    s.tokens = Math.max(s.tokens, 100);
   }
+}
+
+const AUTOMATION: WisdomId[] = ["auto1", "auto2", "auto3", "auto4", "auto5", "auto6", "auto7", "auto8", "autotricks", "autolr", "autograd"];
+
+function applySeedFunding(s: GameState) {
+  for (const id of ["headstart", "auto1", "auto2", "auto3"] as WisdomId[]) if (!hasTree(s, id)) s.tree.push(id);
+  s.racks = Math.max(s.racks, 3);
+}
+
+/** Found a Neolab: reset everything except Inspiration and Neolab upgrades. Returns Inspiration gained. */
+export function foundNeolab(s: GameState, rng: () => number = Math.random): number {
+  if (!canFoundNeolab(s)) return 0;
+  const gain = inspirationGain(s);
+  const lastModel: Ancestor = { name: s.model.name, trait: s.model.trait ?? "curious", capability: capability(s) };
+  const fame = hasLab(s, "halloffame")
+    ? [...s.album, lastModel].sort((a, b) => b.capability - a.capability).slice(0, 3)
+    : [];
+  const keptTree = hasLab(s, "keepauto") ? s.tree.filter((id) => AUTOMATION.includes(id)) : [];
+  s.inspiration += gain;
+  s.labsFounded++;
+  s.racks = 0;
+  s.wisdom = 0;
+  s.wisdomEarned = 0;
+  s.tree = keptTree;
+  s.treeLevels = {};
+  s.album = fame;
+  s.teacher = null;
+  s.bestRun = 0;
+  if (hasLab(s, "seed")) applySeedFunding(s);
+  s.wisdom = endowmentWisdom(s);
+  resetRun(s);
+  s.model = { name: modelName(s.album.length + s.labsFounded * 7), trait: null };
+  s.traitChoices = drawTraits(3, rng);
+  return gain;
 }
 
 export function drawTraits(n: number, rng: () => number): TraitId[] {
@@ -233,14 +386,25 @@ export function setTeacher(s: GameState, index: number | null) {
 
 // ---------- time ----------
 
-function runAutobuyers(s: GameState) {
+/** Auto-Graduate fires when a retrain would at least double this lab's Wisdom. */
+export const autoGraduateReady = (s: GameState) =>
+  hasTree(s, "autograd") && s.autoGraduate && canRetrain(s) && !s.traitChoices &&
+  wisdomGain(s) >= Math.max(1, s.wisdomEarned);
+
+function runAutomation(s: GameState) {
+  if (hasTree(s, "autotricks")) for (const t of TRICKS) if (!has(s, t.id) && ideas(s) >= t.cost) buyTrick(s, t.id);
+  if (hasTree(s, "autolr")) for (let k = 0; k < 20 && buyLearningRate(s); k++);
   for (let i = TIERS.length - 1; i >= 0; i--) {
     if (hasTree(s, `auto${i + 1}` as WisdomId)) buyTierMax(s, i);
   }
 }
 
-/** Advance the game by dt seconds (keep dt small, e.g. 0.05 to 1). */
-export function step(s: GameState, dt: number) {
+/**
+ * Advance the game by dt seconds (keep dt small, e.g. 0.05 to 1).
+ * Returns true if Auto-Graduate trained a new model during this step.
+ */
+export function step(s: GameState, dt: number, rng: () => number = Math.random): boolean {
+  if (s.traitChoices) return false;
   for (let i = s.tiers.length - 1; i >= 0; i--) {
     const out = tierOutput(s, i) * dt;
     if (out <= 0) continue;
@@ -253,7 +417,15 @@ export function step(s: GameState, dt: number) {
   }
   s.runSeconds += dt;
   s.totalSeconds += dt;
-  runAutobuyers(s);
+  runAutomation(s);
+  if (autoGraduateReady(s)) {
+    const trait = s.model.trait;
+    retrain(s, rng);
+    // Automation keeps the previous trait when it is on offer, so it never stalls on the picker.
+    chooseTrait(s, trait && s.traitChoices!.includes(trait) ? trait : s.traitChoices![0]);
+    return true;
+  }
+  return false;
 }
 
 export const offlineEfficiency = (s: GameState) =>
@@ -261,12 +433,12 @@ export const offlineEfficiency = (s: GameState) =>
 export const offlineCapSeconds = (s: GameState) =>
   (hasTree(s, "night") ? OFFLINE.nightCapHours : OFFLINE.baseCapHours) * 3600;
 
-/** Catch up after the app was closed. Returns Tokens earned while away. */
+/** Catch up after the app was closed. Returns Tokens earned while away (in the current run). */
 export function catchUp(s: GameState, awaySeconds: number): number {
   const secs = Math.min(Math.max(0, awaySeconds), offlineCapSeconds(s)) * offlineEfficiency(s);
   const before = s.earnedThisRun;
   const steps = Math.min(2000, Math.max(1, Math.ceil(secs)));
   const dt = secs / steps;
   for (let k = 0; k < steps; k++) step(s, dt);
-  return s.earnedThisRun - before;
+  return Math.max(0, s.earnedThisRun - before);
 }

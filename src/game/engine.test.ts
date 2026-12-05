@@ -72,3 +72,105 @@ describe("engine", () => {
     expect(earned).toBeCloseTo(10 * 4 * 3600, -2);
   });
 });
+
+describe("Ideas", () => {
+  it("come from Tokens earned this run, not Tokens held", () => {
+    const s = G.newGame();
+    s.earnedThisRun = 1e4;
+    expect(G.ideas(s)).toBe(10);
+    s.tokens = 0; // spending Tokens does not change Ideas
+    expect(G.ideas(s)).toBe(10);
+  });
+
+  it("pay for Tricks and Learning Rate", () => {
+    const s = G.newGame();
+    s.earnedThisRun = 1e4;
+    s.tokens = 0;
+    expect(G.buyTrick(s, "coffee")).toBe(true);
+    expect(G.ideas(s)).toBe(7);
+    expect(G.buyLearningRate(s)).toBe(true);
+    expect(G.ideas(s)).toBe(3);
+    expect(s.lrLevel).toBe(1);
+  });
+
+  it("reset with each new model", () => {
+    const s = G.newGame();
+    s.earnedThisRun = RETRAIN_AT;
+    G.buyTrick(s, "coffee");
+    G.retrain(s, () => 0);
+    expect(s.ideasSpent).toBe(0);
+    expect(G.ideas(s)).toBe(0); // nothing earned yet in the new run
+  });
+});
+
+describe("Wisdom tree", () => {
+  it("repeatable upgrades level up and get pricier", () => {
+    const s = G.newGame();
+    s.wisdom = 5 + 15;
+    expect(G.buyWisdom(s, "roots")).toBe(true);
+    expect(G.treeLevel(s, "roots")).toBe(1);
+    expect(G.wisdomCost(s, "roots")).toBe(15);
+    expect(G.buyWisdom(s, "roots")).toBe(true);
+    expect(G.globalMultiplier(s)).toBe(3);
+  });
+
+  it("one-time upgrades can't be bought twice", () => {
+    const s = G.newGame();
+    s.wisdom = 10;
+    expect(G.buyWisdom(s, "headstart")).toBe(true);
+    expect(G.buyWisdom(s, "headstart")).toBe(false);
+  });
+});
+
+describe("Neolab", () => {
+  it("is locked until a run reaches the target", () => {
+    const s = G.newGame();
+    s.earnedThisRun = 1e20;
+    expect(G.canFoundNeolab(s)).toBe(false);
+    expect(G.foundNeolab(s)).toBe(0);
+  });
+
+  it("resets the lab but keeps Inspiration and lab upgrades", () => {
+    const s = G.newGame();
+    s.earnedThisRun = 1e25;
+    s.wisdomEarned = 1e6;
+    s.wisdom = 500;
+    s.racks = 12;
+    s.tree = ["headstart", "auto1"];
+    s.album = [{ name: "Pip", trait: "curious", capability: 20 }];
+    s.lab = ["hardware"];
+    const preview = G.inspirationGain(s);
+    const gain = G.foundNeolab(s, () => 0);
+    expect(gain).toBe(preview);
+    expect(gain).toBeGreaterThan(0);
+    expect(s.inspiration).toBe(gain);
+    expect(s.racks).toBe(0);
+    expect(s.wisdom).toBe(0);
+    expect(s.tree).toEqual([]);
+    expect(s.album).toEqual([]);
+    expect(s.lab).toEqual(["hardware"]);
+    expect(s.labsFounded).toBe(1);
+    expect(G.neolabTarget(s)).toBeGreaterThan(1e25);
+  });
+
+  it("Seed Funding and Endowment give each lab a head start", () => {
+    const s = G.newGame();
+    s.inspiration = 3;
+    expect(G.buyLab(s, "seed")).toBe(true);
+    expect(G.buyLab(s, "endowment")).toBe(true);
+    s.earnedThisRun = 1e25;
+    G.foundNeolab(s, () => 0);
+    expect(s.racks).toBe(3);
+    expect(G.hasTree(s, "auto1")).toBe(true);
+    expect(s.wisdom).toBe(50);
+  });
+
+  it("Scaling Laws stops at its max level", () => {
+    const s = G.newGame();
+    s.inspiration = 1e6;
+    let bought = 0;
+    while (G.buyLab(s, "scaling")) bought++;
+    expect(bought).toBe(5);
+    expect(G.scalingPower(s)).toBeCloseTo(1.25);
+  });
+});

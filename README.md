@@ -2,7 +2,12 @@
 
 An optimistic idle game about training friendly AI models. Each model you train
 helps train the next one faster. When a model graduates it joins the Family Album
-and keeps helping, and the Compute you built stays with you.
+and keeps helping, and the Compute you built stays with you. Later you can found a
+whole new Neolab, starting over with Inspiration upgrades that speed everything up.
+
+Currencies: **Tokens** buy generators and Racks. **Ideas** come from Tokens earned
+in the current run and buy Tricks and Learning Rate. **Wisdom** comes from training a
+new model. **Inspiration** comes from founding a Neolab and is never lost.
 
 Design doc: https://claude.ai/artifact/Y4raRuVURVG2wSHJDJHugG
 
@@ -10,7 +15,7 @@ Design doc: https://claude.ai/artifact/Y4raRuVURVG2wSHJDJHugG
 
 ```sh
 npm install
-npm run dev        # open the printed URL; add ?speed=50 to playtest faster
+npm run dev        # open the printed URL; add ?speed=50 to playtest faster, ?tab=neolab to open a tab
 ```
 
 On Android, open the deployed site in Chrome and choose "Add to Home screen" to
@@ -31,9 +36,9 @@ install it as an app. It works offline after the first load.
 | `npm run dev` | Dev server |
 | `npm run build` | Typecheck and build to `dist/` |
 | `npm test` | Unit tests for the engine |
-| `npm run sim -- 6` | Simulate 6 hours of play and print run lengths |
+| `npm run sim -- 18` | Simulate 18 hours of play and print run and lab lengths |
 
 ## Not built yet
 
-Release Day (layer 2), Breakthrough challenges, model postcards and the daily
-question from the design doc.
+Breakthrough challenges, model postcards and the daily question from the design
+doc, and a third layer for when Neolabs settle at 1 to 3 hours each.
