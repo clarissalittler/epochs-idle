@@ -1,0 +1,14 @@
+{
+  "name": "Epochs",
+  "short_name": "Epochs",
+  "description": "An optimistic idle game about training friendly AI models",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fff7ec",
+  "theme_color": "#fff7ec",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
