@@ -1,11 +1,11 @@
 import "./style.css";
-import { TIERS, TRICKS, TRAITS, WISDOM_TREE, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
+import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
 import * as G from "../game/engine";
 import { fmt, fmtTime } from "../game/format";
 import { load, save, wipe } from "../game/save";
 
-type Tab = "lab" | "tricks" | "album" | "wisdom";
-let tab: Tab = "lab";
+type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab";
+let tab: Tab = (new URLSearchParams(location.search).get("tab") as Tab) || "lab";
 let buyMax = false;
 let awayNote: string | null = null;
 
@@ -47,7 +47,9 @@ function header(): string {
         <div class="small">${next ? `Next at ${fmt(next.at)} Tokens: ${next.text}` : "Every milestone reached!"}</div>
       </div>
     </div>
-    <div class="tokens"><b>${fmt(s.tokens)}</b> Tokens <span class="small">+${fmt(G.tokensPerSecond(s))}/s</span></div>
+    <div class="tokens"><b>${fmt(s.tokens)}</b> Tokens <span class="small">+${fmt(G.tokensPerSecond(s))}/s</span>
+      ${G.tricksUnlocked(s) ? `<span class="ideas">💡 <b>${fmt(G.ideas(s))}</b> Ideas</span>` : ""}</div>
+    ${s.labsFounded > 0 ? `<div class="small">${G.labName(s)} · Lab ${s.labsFounded + 1}</div>` : ""}
     ${retrainBar()}
   </header>`;
 }
@@ -65,7 +67,7 @@ function retrainBar(): string {
 function tabs(): string {
   const t = (id: Tab, label: string, show = true) =>
     show ? `<button class="tab ${tab === id ? "on" : ""}" data-action="tab" data-id="${id}">${label}</button>` : "";
-  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0)}</nav>`;
+  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}</nav>`;
 }
 
 function lab(): string {
@@ -88,30 +90,31 @@ function lab(): string {
   const teaser = nextTier >= 0 ? `<div class="small center">Something new appears at ${fmt(TIERS[nextTier].unlockAt)} Tokens...</div>` : "";
   const bulk = s.tricks.includes("bulk")
     ? `<label class="small toggle"><input type="checkbox" data-action="buymax" ${buyMax ? "checked" : ""}> Buy max</label>` : "";
-  return bulk + rows + teaser;
+  const rack = G.racksUnlocked(s) ? `
+    <div class="row keep">
+      <div class="info"><div class="title">Compute Rack <span class="count">${s.racks}</span></div>
+      <div class="small">Each adds to Token output (now ×${fmt(G.rackMultiplier(s))}). Racks stay when you train a new model.</div></div>
+      <button class="buy" data-action="rack" ${s.tokens < G.rackCost(s) ? "disabled" : ""}>Build<br><span class="small">${fmt(G.rackCost(s))}</span></button>
+    </div>` : "";
+  return bulk + rack + rows + teaser;
 }
 
 function tricks(): string {
+  const head = `<div class="small center">Ideas come from Tokens earned this run (next at ${fmt(G.tokensForNextIdea(s))} Tokens), so spending Tokens never costs you Ideas.</div>`;
   const lr = G.lrCost(s);
   const lrRow = `
     <div class="row">
       <div class="info"><div class="title">Learning Rate <span class="count">Lv ${s.lrLevel}</span></div>
-      <div class="small">Every generator works 6% faster per level (now ×${fmt(G.speed(s))})</div></div>
-      <button class="buy" data-action="lr" ${s.tokens < lr ? "disabled" : ""}>Raise<br><span class="small">${fmt(lr)}</span></button>
+      <div class="small">Every generator works ${Math.round((G.lrPerLevel(s) - 1) * 100)}% faster per level (now ×${fmt(G.speed(s))})</div></div>
+      <button class="buy idea" data-action="lr" ${G.ideas(s) < lr ? "disabled" : ""}>Raise<br><span class="small">💡 ${fmt(lr)}</span></button>
     </div>`;
-  const rack = G.racksUnlocked(s) ? `
-    <div class="row keep">
-      <div class="info"><div class="title">Compute Rack <span class="count">${s.racks}</span></div>
-      <div class="small">Token output ×1.5 each, now ×${fmt(G.rackMultiplier(s))}. Racks stay when you train a new model.</div></div>
-      <button class="buy" data-action="rack" ${s.tokens < G.rackCost(s) ? "disabled" : ""}>Build<br><span class="small">${fmt(G.rackCost(s))}</span></button>
-    </div>` : "";
-  const list = TRICKS.filter((t) => !s.tricks.includes(t.id)).slice(0, 4).map((t) => `
+  const list = TRICKS.filter((t) => !s.tricks.includes(t.id)).slice(0, 5).map((t) => `
     <div class="row">
       <div class="info"><div class="title">${t.name}</div><div class="small">${t.effect}</div><div class="small flavor">${t.flavor}</div></div>
-      <button class="buy" data-action="trick" data-id="${t.id}" ${s.tokens < t.cost ? "disabled" : ""}>Learn<br><span class="small">${fmt(t.cost)}</span></button>
+      <button class="buy idea" data-action="trick" data-id="${t.id}" ${G.ideas(s) < t.cost ? "disabled" : ""}>Learn<br><span class="small">💡 ${fmt(t.cost)}</span></button>
     </div>`).join("");
   const known = s.tricks.length ? `<div class="small center">Known tricks: ${s.tricks.map((id) => TRICKS.find((t) => t.id === id)!.name).join(", ")}</div>` : "";
-  return lrRow + rack + list + known;
+  return head + lrRow + list + known;
 }
 
 function album(): string {
@@ -126,14 +129,42 @@ function album(): string {
 
 function wisdom(): string {
   const head = `<div class="tokens center"><b>${fmt(s.wisdom)}</b> Wisdom to spend</div>`;
-  return head + WISDOM_TREE.filter((w) => !w.requires || G.hasTree(s, w.requires)).map((w) => {
-    const owned = G.hasTree(s, w.id);
+  const toggle = G.hasTree(s, "autograd")
+    ? `<label class="small toggle"><input type="checkbox" data-action="autograd" ${s.autoGraduate ? "checked" : ""}> Auto-Graduate on</label>` : "";
+  const visible = WISDOM_TREE.filter((w) => !w.requires || G.hasTree(s, w.requires));
+  const isOwned = (w: (typeof WISDOM_TREE)[number]) => !w.costGrowth && G.hasTree(s, w.id);
+  // Things you can still buy first, owned upgrades at the bottom.
+  const rows = [...visible.filter((w) => !isOwned(w)), ...visible.filter(isOwned)].map((w) => {
+    const owned = !w.costGrowth && G.hasTree(s, w.id);
+    const level = w.costGrowth ? ` <span class="count">Lv ${G.treeLevel(s, w.id)}</span>` : "";
     return `
     <div class="row ${owned ? "owned" : ""}">
-      <div class="info"><div class="title">${w.name}</div><div class="small">${w.effect}</div></div>
-      <button class="buy" data-action="wisdom" data-id="${w.id}" ${owned || s.wisdom < w.cost ? "disabled" : ""}>${owned ? "Owned" : `${fmt(w.cost)} W`}</button>
+      <div class="info"><div class="title">${w.name}${level}</div><div class="small">${w.effect}</div></div>
+      <button class="buy wis" data-action="wisdom" data-id="${w.id}" ${G.canBuyWisdom(s, w.id) ? "" : "disabled"}>${owned ? "Owned" : `${fmt(G.wisdomCost(s, w.id))} W`}</button>
+    </div>`;
+  });
+  return head + toggle + rows.join("");
+}
+
+function neolab(): string {
+  const target = G.neolabTarget(s);
+  const gain = G.inspirationGain(s);
+  const found = G.canFoundNeolab(s)
+    ? `<button class="retrain neo" data-action="neolab">🏡 Found a Neolab (+${fmt(gain)} Inspiration)</button>
+       <div class="small center">Starts completely over: Racks, Wisdom, upgrades and the Album reset. Inspiration and Neolab upgrades stay forever.</div>`
+    : `<div class="retrain off small">Found a Neolab once one run reaches ${fmt(target)} Tokens (best so far: ${fmt(Math.max(s.bestRun, s.earnedThisRun))})</div>`;
+  const head = `<div class="tokens center"><b>${fmt(s.inspiration)}</b> Inspiration to spend</div>`;
+  const rows = LAB_UPGRADES.map((u) => {
+    const owned = !u.costGrowth && G.hasLab(s, u.id);
+    const maxed = u.maxLevel !== undefined && G.labLevel(s, u.id) >= u.maxLevel;
+    const level = u.costGrowth ? ` <span class="count">Lv ${G.labLevel(s, u.id)}</span>` : "";
+    return `
+    <div class="row ${owned || maxed ? "owned" : ""}">
+      <div class="info"><div class="title">${u.name}${level}</div><div class="small">${u.effect}</div></div>
+      <button class="buy neo" data-action="labup" data-id="${u.id}" ${G.canBuyLab(s, u.id) ? "" : "disabled"}>${owned ? "Owned" : maxed ? "Max" : `${fmt(G.labCost(s, u.id))} ✨`}</button>
     </div>`;
   }).join("");
+  return found + head + rows;
 }
 
 function modal(): string {
@@ -160,6 +191,7 @@ function body(): string {
     case "tricks": return tricks();
     case "album": return album();
     case "wisdom": return wisdom();
+    case "neolab": return neolab();
   }
 }
 
@@ -188,6 +220,13 @@ app.addEventListener("pointerdown", (e) => {
     case "trick": G.buyTrick(s, id as never); break;
     case "teacher": G.setTeacher(s, s.teacher === Number(id) ? null : Number(id)); break;
     case "wisdom": G.buyWisdom(s, id as never); break;
+    case "autograd": s.autoGraduate = !s.autoGraduate; e.preventDefault(); break;
+    case "labup": G.buyLab(s, id as never); break;
+    case "neolab":
+      if (confirm(`Found a new lab? Everything resets except Inspiration and Neolab upgrades.`)) {
+        G.foundNeolab(s); tab = "lab"; save(s, now());
+      }
+      break;
     case "trait": G.chooseTrait(s, id as TraitId); break;
     case "dismiss": awayNote = null; break;
     case "retrain": G.retrain(s); tab = "lab"; save(s, now()); break;

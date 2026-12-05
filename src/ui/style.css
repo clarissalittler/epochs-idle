@@ -45,3 +45,10 @@ nav { display: flex; gap: 6px; margin: 8px 0; }
 .choice { display: block; width: 100%; margin-top: 10px; padding: 12px; border-radius: 12px; border: 2px solid var(--accent2); background: white; color: var(--ink); cursor: pointer; font-size: 15px; }
 footer { text-align: center; margin: 24px 0; }
 .link { background: none; border: none; color: var(--soft); text-decoration: underline; cursor: pointer; }
+.ideas { font-size: 16px; margin-left: 10px; color: var(--ink); }
+.buy.idea { background: #f2b632; }
+.buy.wis { background: var(--accent2); }
+.buy.neo { background: var(--keep); }
+.buy:disabled { background: var(--line); }
+.retrain.neo { background: var(--keep); }
+nav { flex-wrap: wrap; }
