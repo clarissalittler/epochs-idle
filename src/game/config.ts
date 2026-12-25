@@ -244,6 +244,38 @@ export const BREAKTHROUGHS: BreakthroughDef[] = [
 export const BREAKTHROUGH_UNLOCK_LABS = 3;
 export const BREAKTHROUGH_TIERS = ["I", "II", "III"];
 
+// ---------- Release Day (third layer) and the town ----------
+
+/**
+ * Release Day needs this many Neolabs founded since the last one, plus 2 more per earlier Release Day,
+ * up to maxLabs (whose Neolab target, 1e25 × 1000^60 = 1e205, stays well under NUMBER_CEILING).
+ */
+export const RELEASE = { labs: 10, labsStep: 2, maxLabs: 60 };
+/**
+ * Total Delight earned = floor(3 × (log10(lifetime Inspiration) − 1.5)^2). Each Release Day pays the
+ * difference from what you already have, so farming quick releases gives almost nothing.
+ */
+export const delightFor = (lifetimeInspiration: number): number => {
+  const x = Math.log10(Math.max(1, lifetimeInspiration)) - 1.5;
+  return x <= 0 ? 0 : Math.floor(3 * x * x);
+};
+/** Numbers stop growing here so nothing overflows; Release Day arrives long before. */
+export const NUMBER_CEILING = 1e300;
+
+export type BuildingId = "bakery" | "library" | "observatory" | "musichall" | "postoffice" | "park" | "lighthouse" | "school";
+export interface BuildingDef { id: BuildingId; name: string; icon: string; cost: number; effect: string; flavor: string }
+/** Each level costs twice the last. */
+export const BUILDINGS: BuildingDef[] = [
+  { id: "bakery", icon: "🥐", name: "Bakery", cost: 1, effect: "Offline progress ×(1 + level)", flavor: "Croissants for everyone who waited" },
+  { id: "library", icon: "📚", name: "Library", cost: 2, effect: "Each level keeps one more Trick in every run, cheapest first", flavor: "Shh, the models are reading" },
+  { id: "observatory", icon: "🔭", name: "Observatory", cost: 3, effect: "+1 research slot per level", flavor: "More stars, more questions" },
+  { id: "musichall", icon: "🎻", name: "Music Hall", cost: 5, effect: "Neolab upgrades 10% cheaper per level (compounding)", flavor: "The orchestra tunes up for every new lab" },
+  { id: "postoffice", icon: "📮", name: "Post Office", cost: 5, effect: "Graduates send postcards with gifts: Wisdom +25% per level", flavor: "Wish you were here!" },
+  { id: "park", icon: "🌳", name: "Park", cost: 8, effect: "Keep 20% of Learning Rate levels per level through retraining (up to 80%)", flavor: "A good walk clears the weights" },
+  { id: "lighthouse", icon: "🗼", name: "Lighthouse", cost: 13, effect: "Inspiration ×(1 + 0.5 × level)", flavor: "Guides new labs home" },
+  { id: "school", icon: "🏫", name: "School", cost: 21, effect: "Every run starts with 10^(5 × level) Tokens", flavor: "New models arrive already knowing their letters" },
+];
+
 export const OFFLINE = { baseEfficiency: 0.5, baseCapHours: 8, nightCapHours: 24 };
 export const WARM_START = { seconds: 30, speed: 3 };
 export const TAP_TOKENS = 1;

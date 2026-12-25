@@ -6,7 +6,8 @@ import {
   MODEL_NAMES, IDEAS_EXPONENT, NEOLAB_AT, NEOLAB_STEP, inspirationFor, LAB_UPGRADES, LAB_NAMES,
   RESEARCH, RESEARCH_UNLOCK_LABS, RESEARCH_BASE_SLOTS, SOLAR, HARDWARE, COOLING, PREFAB,
   DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_UNLOCK_LABS,
-  type DomainId, type BreakthroughId,
+  RELEASE, delightFor, NUMBER_CEILING, BUILDINGS,
+  type DomainId, type BreakthroughId, type BuildingId,
   type TrickId, type TraitId, type WisdomId, type LabId, type ResearchId,
 } from "./config";
 
@@ -59,6 +60,12 @@ export interface GameState {
   breakthroughs: Partial<Record<BreakthroughId, number>>;
   challenge: { id: BreakthroughId; tier: number } | null;
   challengeNote: string | null;
+  // Release Day and the town (the town is forever)
+  releases: number;
+  delight: number; // unspent
+  inspirationLifetime: number; // all Inspiration ever earned
+  delightEarned: number; // all Delight ever earned
+  town: Partial<Record<BuildingId, number>>;
   lastSeen: number; // ms timestamp, set by the caller
   totalSeconds: number;
 }
@@ -75,6 +82,7 @@ export function newGame(now = 0): GameState {
     research: [], projects: [], autobuyShare: 1,
     kilowatts: 0, solar: 1, hardware: 0, prefab: 0, overclockLeft: 0, cooldownLeft: 0,
     domain: null, domains: {}, breakthroughs: {}, challenge: null, challengeNote: null,
+    releases: 0, delight: 0, inspirationLifetime: 0, delightEarned: 0, town: {},
     lastSeen: now, totalSeconds: 0,
   };
 }
@@ -82,6 +90,9 @@ export function newGame(now = 0): GameState {
 // ---------- ownership helpers ----------
 
 const has = (s: GameState, id: TrickId) => s.tricks.includes(id) && !inChallenge(s, "nocoffee");
+export const building = (s: GameState, id: BuildingId) => s.town[id] ?? 0;
+/** Neolabs founded, counting every one before a Release Day as "many" for unlocks. */
+const labsEver = (s: GameState) => (s.releases > 0 ? Infinity : s.labsFounded);
 export const inChallenge = (s: GameState, id: BreakthroughId) => s.challenge?.id === id;
 export const cleared = (s: GameState, id: BreakthroughId) => s.breakthroughs[id] ?? 0;
 export const domainLevel = (s: GameState, id: DomainId) => s.domains[id]?.level ?? 0;
@@ -237,7 +248,8 @@ export function wisdomCost(s: GameState, id: WisdomId): number {
 }
 export function labCost(s: GameState, id: LabId): number {
   const def = LAB_UPGRADES.find((w) => w.id === id)!;
-  return def.costGrowth ? def.cost * Math.pow(def.costGrowth, labLevel(s, id)) : def.cost;
+  return (def.costGrowth ? def.cost * Math.pow(def.costGrowth, labLevel(s, id)) : def.cost) *
+    Math.pow(0.9, building(s, "musichall"));
 }
 
 // ---------- unlocks ----------
@@ -253,14 +265,15 @@ export const racksUnlocked = (s: GameState) => s.earnedThisRun >= RACKS.unlockAt
 export const canRetrain = (s: GameState) => s.earnedThisRun >= RETRAIN_AT;
 export const wisdomGain = (s: GameState) =>
   wisdomFor(s.earnedThisRun) * Math.pow(2, labLevel(s, "founders")) * (hasResearch(s, "wisdomwell") ? 10 : 1) *
-  (1 + cleared(s, "speedrun"));
+  (1 + cleared(s, "speedrun")) * (1 + 0.25 * building(s, "postoffice"));
 export const neolabTarget = (s: GameState) => NEOLAB_AT * Math.pow(NEOLAB_STEP, s.labsFounded);
 export const canFoundNeolab = (s: GameState) => Math.max(s.bestRun, s.earnedThisRun) >= neolabTarget(s);
-export const neolabUnlocked = (s: GameState) => canFoundNeolab(s) || s.labsFounded > 0;
+export const neolabUnlocked = (s: GameState) => canFoundNeolab(s) || labsEver(s) > 0;
 /** Counts the Wisdom the current run would add, so the preview matches what you get. */
 export const inspirationGain = (s: GameState) =>
   canFoundNeolab(s)
-    ? inspirationFor(s.wisdomEarned + (canRetrain(s) ? wisdomGain(s) : 0)) * (hasResearch(s, "founders2") ? 3 : 1)
+    ? Math.floor(inspirationFor(s.wisdomEarned + (canRetrain(s) ? wisdomGain(s) : 0)) * (hasResearch(s, "founders2") ? 3 : 1) *
+      (1 + 0.5 * building(s, "lighthouse")))
     : 0;
 
 // ---------- actions ----------
@@ -385,7 +398,8 @@ function modelName(n: number): string {
 export const labName = (s: GameState) => LAB_NAMES[s.labsFounded % LAB_NAMES.length];
 
 function resetRun(s: GameState) {
-  const keepLr = hasTree(s, "muscle") ? Math.floor(s.lrLevel * 0.1) : 0;
+  const keepShare = Math.max(hasTree(s, "muscle") ? 0.1 : 0, Math.min(0.8, 0.2 * building(s, "park")));
+  const keepLr = Math.floor(s.lrLevel * keepShare);
   s.tokens = hasTree(s, "pretrained") ? 1e4 : 10;
   s.earnedThisRun = 0;
   s.ideasSpent = 0;
@@ -395,6 +409,12 @@ function resetRun(s: GameState) {
     s.tricks = hasTree(s, "keepcoffee") ? s.tricks.filter((t) => t === "coffee" || t === "flashcards") : [];
   }
   s.lrLevel = keepLr;
+  const library = building(s, "library");
+  if (library > 0) {
+    for (const t of [...TRICKS].sort((a, b) => a.cost - b.cost).slice(0, library)) if (!s.tricks.includes(t.id)) s.tricks.push(t.id);
+  }
+  const school = building(s, "school");
+  if (school > 0) s.tokens = Math.max(s.tokens, Math.pow(10, 5 * school));
   if (hasTree(s, "headstart")) {
     s.tiers[0] = { bought: 10, amount: 10 };
     s.tokens = Math.max(s.tokens, 100);
@@ -421,7 +441,13 @@ export function foundNeolab(s: GameState, rng: () => number = Math.random): numb
   const keptTree = hasResearch(s, "blueprints") ? [...s.tree]
     : hasLab(s, "keepauto") ? s.tree.filter((id) => AUTOMATION.includes(id)) : [];
   s.inspiration += gain;
+  s.inspirationLifetime += gain;
   s.labsFounded++;
+  resetLab(s, fame, keptTree, rng);
+  return gain;
+}
+
+function resetLab(s: GameState, fame: Ancestor[], keptTree: WisdomId[], rng: () => number) {
   s.racks = 0;
   s.wisdom = 0;
   s.wisdomEarned = 0;
@@ -437,12 +463,44 @@ export function foundNeolab(s: GameState, rng: () => number = Math.random): numb
   resetRun(s);
   s.model = { name: modelName(s.album.length + s.labsFounded * 7), trait: null };
   s.traitChoices = drawTraits(3, rng);
+}
+
+// ---------- Release Day ----------
+
+export const releaseLabsNeeded = (s: GameState) => Math.min(RELEASE.maxLabs, RELEASE.labs + RELEASE.labsStep * s.releases);
+export const canRelease = (s: GameState) => s.labsFounded >= releaseLabsNeeded(s);
+export const releaseUnlocked = (s: GameState) => canRelease(s) || s.releases > 0;
+export const delightGain = (s: GameState) =>
+  canRelease(s) ? Math.max(0, delightFor(s.inspirationLifetime) - s.delightEarned) : 0;
+export const buildingCost = (s: GameState, id: BuildingId) =>
+  BUILDINGS.find((b) => b.id === id)!.cost * Math.pow(2, building(s, id));
+export function buyBuilding(s: GameState, id: BuildingId): boolean {
+  const cost = buildingCost(s, id);
+  if (s.delight < cost) return false;
+  s.delight -= cost;
+  s.town[id] = building(s, id) + 1;
+  return true;
+}
+/** Release your models to the world: Neolabs, Inspiration and Neolab upgrades reset; the town grows. */
+export function releaseDay(s: GameState, rng: () => number = Math.random): number {
+  if (!canRelease(s)) return 0;
+  const gain = delightGain(s);
+  if (canRetrain(s)) gainDomainXp(s);
+  endChallenge(s);
+  s.delight += gain;
+  s.delightEarned += gain;
+  s.releases++;
+  s.labsFounded = 0;
+  s.inspiration = 0;
+  s.lab = [];
+  s.labLevels = {};
+  resetLab(s, [], hasResearch(s, "blueprints") ? [...s.tree] : [], rng);
   return gain;
 }
 
 // ---------- Domains ----------
 
-export const domainsUnlocked = (s: GameState) => s.labsFounded >= DOMAIN_XP.unlockLabs;
+export const domainsUnlocked = (s: GameState) => labsEver(s) >= DOMAIN_XP.unlockLabs;
 /** XP a graduating model gives its Domain: its Capability (log10 of Tokens earned in its run). */
 export const domainXpGain = (s: GameState) => (domainsUnlocked(s) && s.domain ? Math.floor(capability(s)) : 0);
 export function setDomain(s: GameState, id: DomainId | null) {
@@ -462,7 +520,7 @@ function gainDomainXp(s: GameState) {
 
 // ---------- Breakthroughs ----------
 
-export const breakthroughsUnlocked = (s: GameState) => s.labsFounded >= BREAKTHROUGH_UNLOCK_LABS;
+export const breakthroughsUnlocked = (s: GameState) => labsEver(s) >= BREAKTHROUGH_UNLOCK_LABS;
 export const breakthroughDef = (id: BreakthroughId) => BREAKTHROUGHS.find((b) => b.id === id)!;
 export const canStartBreakthrough = (s: GameState, id: BreakthroughId) =>
   breakthroughsUnlocked(s) && !s.challenge && !s.traitChoices && cleared(s, id) < breakthroughDef(id).goals.length;
@@ -578,9 +636,9 @@ export function tickDatacenter(s: GameState, seconds: number) {
 // ---------- research ----------
 
 export const researchUnlocked = (s: GameState) =>
-  s.labsFounded >= RESEARCH_UNLOCK_LABS || s.research.length > 0 || s.projects.length > 0;
+  labsEver(s) >= RESEARCH_UNLOCK_LABS || s.research.length > 0 || s.projects.length > 0;
 export const researchSlots = (s: GameState) =>
-  RESEARCH_BASE_SLOTS + (hasResearch(s, "assistant") ? 1 : 0) + (hasResearch(s, "nightowls") ? 1 : 0);
+  RESEARCH_BASE_SLOTS + building(s, "observatory") + (hasResearch(s, "assistant") ? 1 : 0) + (hasResearch(s, "nightowls") ? 1 : 0);
 
 /** Projects whose prerequisites are done and that are neither done nor running. */
 export function researchAvailable(s: GameState) {
@@ -654,6 +712,11 @@ export function step(s: GameState, dt: number, rng: () => number = Math.random, 
       s.tiers[i - 1].amount += out;
     }
   }
+  if (s.earnedThisRun > NUMBER_CEILING) {
+    s.earnedThisRun = NUMBER_CEILING;
+    s.tokens = Math.min(s.tokens, NUMBER_CEILING);
+    for (const t of s.tiers) t.amount = Math.min(t.amount, NUMBER_CEILING);
+  }
   s.runSeconds += dt;
   s.totalSeconds += dt;
   if (research) {
@@ -675,7 +738,8 @@ export function step(s: GameState, dt: number, rng: () => number = Math.random, 
 
 export const offlineEfficiency = (s: GameState) =>
   (has(s, "nap") ? 1 : OFFLINE.baseEfficiency) * (1 + traitStrength(s, "patient")) *
-  (hasResearch(s, "overnight") ? 2 : 1) * (1 + 0.05 * domainPower(s, "cooking"));
+  (hasResearch(s, "overnight") ? 2 : 1) * (1 + 0.05 * domainPower(s, "cooking")) *
+  (1 + building(s, "bakery"));
 export const offlineCapSeconds = (s: GameState) =>
   ((hasTree(s, "night") ? OFFLINE.nightCapHours : OFFLINE.baseCapHours) + (hasResearch(s, "overnight") ? 24 : 0)) * 3600;
 

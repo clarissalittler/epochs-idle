@@ -440,3 +440,78 @@ describe("Breakthroughs", () => {
     expect(G.rackMultiplier(s)).toBe(1);
   });
 });
+
+describe("Release Day and the town", () => {
+  const ready = () => {
+    const s = G.newGame(0);
+    s.labsFounded = 10;
+    s.inspiration = 50;
+    s.inspirationLifetime = 1000;
+    s.lab = ["seed"];
+    s.research = ["assistant", "batteries"];
+    s.domains = { music: { level: 3, xp: 0 } };
+    s.hardware = 2;
+    return s;
+  };
+
+  it("needs 10 Neolabs, then 2 more each time", () => {
+    const s = ready();
+    s.labsFounded = 9;
+    expect(G.canRelease(s)).toBe(false);
+    s.labsFounded = 10;
+    expect(G.delightGain(s)).toBe(6); // floor(3 × (3 − 1.5)^2)
+    G.releaseDay(s, () => 0);
+    expect(G.releaseLabsNeeded(s)).toBe(12);
+    s.labsFounded = 12;
+    expect(G.delightGain(s)).toBe(0); // no new Inspiration, no new Delight
+    s.inspirationLifetime = 1e4;
+    expect(G.delightGain(s)).toBe(12); // floor(3 × 2.5^2) = 18 total, minus 6 already earned
+    s.releases = 100;
+    expect(G.releaseLabsNeeded(s)).toBe(60); // capped so the Neolab target stays reachable
+  });
+
+  it("resets Neolabs and Inspiration but keeps research, Domains and the Datacenter", () => {
+    const s = ready();
+    expect(G.releaseDay(s, () => 0)).toBe(6);
+    expect(s.delight).toBe(6);
+    expect(s.labsFounded).toBe(0);
+    expect(s.inspiration).toBe(0);
+    expect(s.lab).toEqual([]);
+    expect(s.research).toContain("batteries");
+    expect(s.domains.music!.level).toBe(3);
+    expect(s.hardware).toBe(2);
+    expect(G.researchUnlocked(s)).toBe(true); // unlocks stay open after Release Day
+    expect(G.domainsUnlocked(s)).toBe(true);
+  });
+
+  it("town buildings cost Delight, double per level, and do things", () => {
+    const s = ready();
+    G.releaseDay(s, () => 0);
+    const slots = G.researchSlots(s);
+    expect(G.buyBuilding(s, "observatory")).toBe(true); // costs 3
+    expect(s.delight).toBe(3);
+    s.delight = 1;
+    expect(G.researchSlots(s)).toBe(slots + 1);
+    expect(G.buildingCost(s, "observatory")).toBe(6);
+    expect(G.buyBuilding(s, "library")).toBe(false); // costs 2, only 1 left
+    expect(G.buyBuilding(s, "bakery")).toBe(true);
+    expect(G.offlineEfficiency(s)).toBeCloseTo(2 * 0.5);
+  });
+
+  it("the Library and School give every run a head start", () => {
+    const s = ready();
+    s.town = { library: 2, school: 1 };
+    s.earnedThisRun = 1e10;
+    G.retrain(s, () => 0);
+    expect(s.tricks.length).toBe(2);
+    expect(s.tokens).toBe(1e5);
+  });
+
+  it("numbers stop at the ceiling instead of overflowing", () => {
+    const s = G.newGame(0);
+    s.tiers[0].amount = 1e305;
+    G.step(s, 1);
+    expect(Number.isFinite(s.tokens)).toBe(true);
+    expect(s.earnedThisRun).toBe(1e300);
+  });
+});

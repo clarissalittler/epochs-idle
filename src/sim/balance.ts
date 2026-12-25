@@ -1,6 +1,6 @@
 // Balance simulator: a simple greedy bot plays the game and reports run and lab lengths.
 // Usage: npm run sim -- [hours=12] [verbose]
-import { TRICKS, WISDOM_TREE, LAB_UPGRADES, RETRAIN_AT, NEOLAB_AT } from "../game/config";
+import { BUILDINGS, TRICKS, WISDOM_TREE, LAB_UPGRADES, RETRAIN_AT, NEOLAB_AT } from "../game/config";
 import {
   newGame, step, buyTierMax, buyTrick, buyLearningRate, buyRack, rackCost, lrCost, ideas,
   tierUnlocked, racksUnlocked, canRetrain, wisdomGain, retrain, buyWisdom, canBuyWisdom, wisdomCost,
@@ -8,6 +8,7 @@ import {
   hasTree, researchAvailable, startResearch, setTeacher2, type GameState,
   datacenterUnlocked, buySolar, solarCost, buyHardware, nextHardware, buyPrefab, prefabCost, overclock,
   domainsUnlocked, setDomain, domainLevel,
+  canRelease, delightGain, releaseDay, buyBuilding, buildingCost,
 } from "../game/engine";
 
 const hours = Number(process.argv[2] ?? 12);
@@ -40,6 +41,7 @@ function startProjects(s: GameState) {
 }
 
 const dcLog: string[] = [];
+const releaseRows: string[] = [];
 // Study each Domain up to Mastery in this order.
 const DOMAIN_ORDER = ["astronomy", "gardening", "tinkering", "storytelling", "music", "cooking"] as const;
 function pickDomain(s: GameState) {
@@ -118,6 +120,22 @@ while (s.totalSeconds < hours * 3600) {
     console.log(`  t=${mins(s.runSeconds)}m tokens=${fmt(s.tokens)} ideas=${ideas(s)} lr=${s.lrLevel} racks=${s.racks} tiers=${s.tiers.map((t) => t.bought).join("/")}`);
   }
 
+  // Release Day as soon as it's allowed; spend Delight on the cheapest building.
+  if (canRelease(s) && delightGain(s) > 0) {
+    const g = releaseDay(s, rng);
+    releaseRows.push(`| ${s.releases} | ${(s.totalSeconds / 3600).toFixed(1)} | ${g} |`);
+    for (;;) {
+      const b = [...BUILDINGS].sort((x, y) => buildingCost(s, x.id) - buildingCost(s, y.id))[0];
+      if (!buyBuilding(s, b.id)) break;
+    }
+    inspirationTotal = 0;
+    labStart = s.totalSeconds;
+    runInLab = 0;
+    spendWisdom(s);
+    chooseTrait(s, s.traitChoices!.includes("curious") ? "curious" : s.traitChoices![0]);
+    continue;
+  }
+
   // Found a Neolab when it at least doubles lifetime Inspiration.
   if (canFoundNeolab(s) && inspirationGain(s) >= Math.max(1, inspirationTotal * LAB_PATIENCE)) {
     const g = inspirationGain(s);
@@ -171,6 +189,11 @@ console.log("\nDatacenter purchases:\n");
 console.log("| Purchase | At (h) |");
 console.log("| --- | --- |");
 for (const r of dcLog) console.log(r);
+console.log("\nRelease Days:\n");
+console.log("| Release | At (h) | Delight gained |");
+console.log("| --- | --- | --- |");
+for (const r of releaseRows) console.log(r);
+console.log(`Town at the end: ${BUILDINGS.map((b) => `${b.name} ${s.town[b.id] ?? 0}`).join(", ")}.`);
 console.log(`\nDomain levels at the end: ${DOMAIN_ORDER.map((d) => `${d} ${domainLevel(s, d)}`).join(", ")}.`);
 console.log(`\nDatacenter at the end: Solar Garden Lv ${s.solar}, ${s.kilowatts.toFixed(1)} kW banked, Prefab Lv ${s.prefab}.`);
 console.log(`\nNow in lab ${s.labsFounded + 1}: ${runInLab} models, current run ${mins(s.runSeconds)} min, earned ${fmt(s.earnedThisRun)}. Auto-graduations: ${autoRuns}.`);

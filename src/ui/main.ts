@@ -1,10 +1,10 @@
 import "./style.css";
-import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, HARDWARE, COOLING, PREFAB, SOLAR, DOMAINS, DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_TIERS, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
+import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, HARDWARE, COOLING, PREFAB, SOLAR, DOMAINS, DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_TIERS, BUILDINGS, delightFor, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
 import * as G from "../game/engine";
 import { fmt, fmtTime } from "../game/format";
 import { load, save, wipe } from "../game/save";
 
-type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research" | "datacenter" | "domains" | "breakthroughs";
+type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research" | "datacenter" | "domains" | "breakthroughs" | "town";
 let tab: Tab = (new URLSearchParams(location.search).get("tab") as Tab) || "lab";
 let buyMax = false;
 let awayNote: string | null = null;
@@ -67,7 +67,7 @@ function retrainBar(): string {
 function tabs(): string {
   const t = (id: Tab, label: string, show = true) =>
     show ? `<button class="tab ${tab === id ? "on" : ""}" data-action="tab" data-id="${id}">${label}</button>` : "";
-  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}${t("datacenter", "Datacenter", G.datacenterUnlocked(s))}${t("domains", "Domains", G.domainsUnlocked(s))}${t("breakthroughs", "Breakthroughs", G.breakthroughsUnlocked(s))}</nav>`;
+  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}${t("datacenter", "Datacenter", G.datacenterUnlocked(s))}${t("domains", "Domains", G.domainsUnlocked(s))}${t("breakthroughs", "Breakthroughs", G.breakthroughsUnlocked(s))}${t("town", "Town", G.releaseUnlocked(s))}</nav>`;
 }
 
 function nextRackGain(): string {
@@ -247,6 +247,30 @@ function breakthroughs(): string {
   }).join("");
 }
 
+const TOWNSFOLK = ["🧑‍🌾", "👩‍🍳", "🧒", "👵", "🧑‍🎨", "🐕", "🚲", "🧑‍🏫", "👨‍👧", "🐈", "🎈", "🧑‍🔬"];
+function town(): string {
+  const gain = G.delightGain(s);
+  const need = G.releaseLabsNeeded(s);
+  const release = G.canRelease(s)
+    ? `<button class="retrain neo" data-action="release">🎉 Release Day (+${fmt(gain)} Delight)</button>
+       <div class="small center">Your models go out into the world. Neolabs, Inspiration and Neolab upgrades reset. Research, Domains, the Datacenter, Breakthrough rewards and the town all stay.</div>`
+    : `<div class="retrain off small">Release Day needs ${need} Neolabs founded since the last one (you have ${s.labsFounded}). Delight waiting: ${fmt(Math.max(0, delightFor(s.inspirationLifetime) - s.delightEarned))}</div>`;
+  const built = BUILDINGS.filter((b) => G.building(s, b.id) > 0);
+  const people = Math.min(24, s.releases * 2 + built.reduce((t, b) => t + G.building(s, b.id), 0));
+  const scene = `<div class="town">${built.map((b) => b.icon).join(" ") || "🌄"}<br>${Array.from({ length: people }, (_, i) => TOWNSFOLK[i % TOWNSFOLK.length]).join("")}</div>`;
+  const head = `<div class="tokens center"><b>${fmt(s.delight)}</b> Delight to spend · ${s.releases} Release Day${s.releases === 1 ? "" : "s"}</div>`;
+  const rows = BUILDINGS.map((b) => {
+    const lv = G.building(s, b.id);
+    const cost = G.buildingCost(s, b.id);
+    return `
+    <div class="row ${lv ? "keep" : ""}">
+      <div class="info"><div class="title">${b.icon} ${b.name} ${lv ? `<span class="count">Lv ${lv}</span>` : ""}</div>
+      <div class="small">${b.effect}</div><div class="small flavor">${b.flavor}</div></div>
+      <button class="buy neo" data-action="building" data-id="${b.id}" ${s.delight >= cost ? "" : "disabled"}>${fmt(cost)} 💛</button>
+    </div>`;
+  }).join("");
+  return release + scene + head + rows;
+}
 function wisdom(): string {
   const head = `<div class="tokens center"><b>${fmt(s.wisdom)}</b> Wisdom to spend</div>`;
   const toggle = G.hasTree(s, "autograd")
@@ -316,6 +340,7 @@ function body(): string {
     case "datacenter": return datacenter();
     case "domains": return domains();
     case "breakthroughs": return breakthroughs();
+    case "town": return town();
   }
 }
 
@@ -357,6 +382,12 @@ app.addEventListener("pointerdown", (e) => {
       if (confirm("Start this Breakthrough? Your current run restarts without graduating.")) G.startBreakthrough(s, id as never);
       break;
     case "abandon": G.abandonBreakthrough(s); break;
+    case "building": G.buyBuilding(s, id as never); break;
+    case "release":
+      if (confirm("Hold Release Day? Neolabs, Inspiration and Neolab upgrades reset; the town, research, Domains and the Datacenter stay.")) {
+        G.releaseDay(s); tab = "town"; save(s, now());
+      }
+      break;
     case "autograd": s.autoGraduate = !s.autoGraduate; e.preventDefault(); break;
     case "labup": G.buyLab(s, id as never); break;
     case "neolab":

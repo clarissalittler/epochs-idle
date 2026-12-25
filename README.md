@@ -21,6 +21,12 @@ never reset and have no cap, and level 25 is Mastery. After the third Neolab,
 **Breakthroughs** are challenge runs with odd rules (only 4 tiers, no Tricks, no Racks...)
 that give permanent rewards over three tiers.
 
+After 10 Neolabs, **Release Day** (the third reset) sends your models out into the
+world. Neolabs, Inspiration and Neolab upgrades reset; research, Domains, the
+Datacenter and Breakthrough rewards stay. It pays **Delight** (based on lifetime
+Inspiration), which builds a little town whose buildings each add a new mechanic.
+Numbers stop at 1e300 so nothing overflows; Release Day always arrives well before.
+
 Design doc: https://claude.ai/artifact/Y4raRuVURVG2wSHJDJHugG
 
 ## Play
@@ -53,4 +59,4 @@ install it as an app. It works offline after the first load.
 ## Not built yet
 
 Model postcards and the daily question from the design
-doc, and a third layer for when Neolabs settle at 1 to 3 hours each.
+doc, and Friendly Labs, Wonders and the Constellation Academy.
