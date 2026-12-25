@@ -282,3 +282,65 @@ describe("Research", () => {
     expect(G.traitStrength(s, "dreamy")).toBe(0.5);
   });
 });
+
+describe("Datacenter", () => {
+  const dc = () => {
+    const s = G.newGame(0);
+    s.research = ["batteries"];
+    return s;
+  };
+
+  it("stays shut until Better Batteries is researched", () => {
+    const s = G.newGame(0);
+    s.kilowatts = 1e6;
+    expect(G.kwPerSecond(s)).toBe(0);
+    expect(G.buySolar(s)).toBe(false);
+    expect(G.overclock(s)).toBe(false);
+  });
+
+  it("the Solar Garden makes Kilowatts in real time, also while away", () => {
+    const s = dc();
+    G.tickDatacenter(s, 3600);
+    expect(s.kilowatts).toBeCloseTo(2);
+    const before = s.kilowatts;
+    G.catchUp(s, 10 * 3600);
+    expect(s.kilowatts - before).toBeCloseTo(20); // real time, not offline-efficiency time
+  });
+
+  it("better hardware raises the Rack exponent", () => {
+    const s = dc();
+    s.racks = 10;
+    const base = G.rackMultiplier(s);
+    s.kilowatts = 12;
+    expect(G.buyHardware(s)).toBe(true);
+    expect(s.kilowatts).toBe(0);
+    expect(G.rackMultiplier(s)).toBeCloseTo(base * 6);
+  });
+
+  it("Overclock doubles Racks for an hour, then cools down", () => {
+    const s = dc();
+    s.racks = 10;
+    const base = G.rackMultiplier(s);
+    expect(G.overclock(s)).toBe(true);
+    expect(G.rackMultiplier(s)).toBeCloseTo(base * (11 / 6) ** 2);
+    expect(G.overclock(s)).toBe(false);
+    G.tickDatacenter(s, 3700);
+    expect(s.overclockLeft).toBe(0);
+    expect(s.cooldownLeft).toBeCloseTo(3500);
+    expect(G.canOverclock(s)).toBe(false);
+    G.tickDatacenter(s, 3500);
+    expect(G.canOverclock(s)).toBe(true);
+  });
+
+  it("Prefab Racks give a new lab its starting Racks and survive the reset", () => {
+    const s = dc();
+    s.kilowatts = 50;
+    expect(G.buyPrefab(s)).toBe(true);
+    s.earnedThisRun = s.bestRun = 1e30;
+    s.wisdomEarned = 1e9;
+    G.foundNeolab(s, () => 0);
+    expect(s.racks).toBe(5);
+    expect(s.prefab).toBe(1);
+    expect(s.research).toContain("batteries");
+  });
+});

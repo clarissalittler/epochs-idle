@@ -8,6 +8,12 @@ whole new Neolab, starting over with Inspiration upgrades that speed everything 
 Currencies: **Tokens** buy generators and Racks. **Ideas** come from Tokens earned
 in the current run and buy Tricks and Learning Rate. **Wisdom** comes from training a
 new model. **Inspiration** comes from founding a Neolab and is never lost.
+**Kilowatts** come from the Datacenter's Solar Garden in real time and buy hardware
+generations (a bigger Rack exponent), Prefab Racks and more solar. Nothing in the
+Datacenter ever resets.
+
+Research projects (opened by the second Neolab) run in real time, from 30 minutes to
+3 days, and each unlocks something big.
 
 Design doc: https://claude.ai/artifact/Y4raRuVURVG2wSHJDJHugG
 
@@ -40,5 +46,5 @@ install it as an app. It works offline after the first load.
 
 ## Not built yet
 
-Breakthrough challenges, model postcards and the daily question from the design
+Domains, Breakthrough challenges, model postcards and the daily question from the design
 doc, and a third layer for when Neolabs settle at 1 to 3 hours each.

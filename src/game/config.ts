@@ -168,7 +168,7 @@ export const LAB_NAMES = [
 export type ResearchId =
   | "assistant" | "attention2" | "wisdomwell" | "overnight" | "incubator" | "daydream"
   | "genetics" | "permatricks" | "maestro" | "nightowls" | "selfplay" | "founders2"
-  | "blueprints" | "assistants" | "experts" | "dreamlogic";
+  | "blueprints" | "assistants" | "experts" | "dreamlogic" | "batteries";
 export interface ResearchDef {
   id: ResearchId; name: string; hours: number; cost: number; effect: string; flavor: string;
   requires?: ResearchId[];
@@ -177,6 +177,7 @@ export const RESEARCH_UNLOCK_LABS = 2; // Neolabs founded before Research opens
 export const RESEARCH_BASE_SLOTS = 1;
 export const RESEARCH: ResearchDef[] = [
   { id: "assistant", name: "Lab Assistant", hours: 0.5, cost: 100, effect: "+1 research slot", flavor: "Very keen, slightly sticky" },
+  { id: "batteries", name: "Better Batteries", hours: 2, cost: 500, effect: "Opens the Datacenter: Kilowatts, hardware generations and Cooling", flavor: "Now with 40% more zap", requires: ["assistant"] },
   { id: "attention2", name: "Longer Attention", hours: 1, cost: 300, effect: "Choose a second Teacher", flavor: "Two heads are better than one" },
   { id: "wisdomwell", name: "Wisdom Well", hours: 3, cost: 1000, effect: "Wisdom gained ×10", flavor: "Drop a coin, get an insight", requires: ["assistant"] },
   { id: "overnight", name: "Overnight Curriculum", hours: 4, cost: 2000, effect: "Offline progress ×2 and +24 hours to the offline cap", flavor: "Lessons while you sleep", requires: ["assistant"] },
@@ -193,6 +194,24 @@ export const RESEARCH: ResearchDef[] = [
   { id: "experts", name: "Mixture of Experts", hours: 48, cost: 1e6, effect: "Every generator ×(1 + 0.5 × tiers unlocked)", flavor: "Everyone is the expert on something", requires: ["maestro", "permatricks"] },
   { id: "dreamlogic", name: "Dream Logic", hours: 72, cost: 2e6, effect: "Generator tiers 10 to 12", flavor: "Makes perfect sense until you wake up", requires: ["daydream", "experts"] },
 ];
+
+// ---------- Datacenter: Compute as long-term progression ----------
+// Kilowatts come from the Solar Garden over real time (also while the app is closed).
+// Hardware generations raise the Rack exponent; everything here survives Neolabs.
+export const SOLAR = { kwPerLevelPerHour: 2, baseCost: 4, costGrowth: 1.6 };
+export interface HardwareDef { name: string; power: number; cost: number; flavor: string }
+export const HARDWARE: HardwareDef[] = [
+  { name: "Abacus Room", power: 2, cost: 0, flavor: "Clack clack clack" },
+  { name: "Valve Hall", power: 3, cost: 12, flavor: "Warm and glowy" },
+  { name: "GPU Barn", power: 4.5, cost: 80, flavor: "Smells faintly of toast" },
+  { name: "Photonic Loom", power: 6.5, cost: 400, flavor: "Weaves light into answers" },
+  { name: "Teacup Quantum", power: 9, cost: 1500, flavor: "Calculates while you sip" },
+  { name: "Pocket Nebula", power: 12, cost: 5000, flavor: "Very small, very bright" },
+];
+/** Cooling: overclock Racks (count double) for an hour, then an hour to cool down. Real time. */
+export const COOLING = { overclockSeconds: 3600, cooldownSeconds: 3600, rackFactor: 2 };
+/** Prefab Racks: each level gives every new lab 5 Racks to start with. */
+export const PREFAB = { racksPerLevel: 5, baseCost: 50, costGrowth: 3 };
 
 export const OFFLINE = { baseEfficiency: 0.5, baseCapHours: 8, nightCapHours: 24 };
 export const WARM_START = { seconds: 30, speed: 3 };

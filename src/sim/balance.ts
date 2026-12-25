@@ -6,6 +6,7 @@ import {
   tierUnlocked, racksUnlocked, canRetrain, wisdomGain, retrain, buyWisdom, canBuyWisdom, wisdomCost,
   chooseTrait, setTeacher, tap, canFoundNeolab, inspirationGain, foundNeolab, buyLab, canBuyLab, labCost,
   hasTree, researchAvailable, startResearch, setTeacher2, type GameState,
+  datacenterUnlocked, buySolar, solarCost, buyHardware, nextHardware, buyPrefab, prefabCost, overclock,
 } from "../game/engine";
 
 const hours = Number(process.argv[2] ?? 12);
@@ -34,6 +35,22 @@ function startProjects(s: GameState) {
   // Research first: cheapest available project whenever a slot is free.
   for (const r of researchAvailable(s).sort((a, b) => a.cost - b.cost)) {
     if (startResearch(s, r.id)) researchLog.push(`| ${r.name} | ${(s.totalSeconds / 3600).toFixed(1)} | ${r.hours} |`);
+  }
+}
+
+const dcLog: string[] = [];
+function runDatacenter(s: GameState) {
+  if (!datacenterUnlocked(s)) return;
+  overclock(s);
+  const t = (s.totalSeconds / 3600).toFixed(1);
+  for (;;) {
+    const hw = nextHardware(s);
+    if (hw && s.kilowatts >= hw.cost) { buyHardware(s); dcLog.push(`| ${hw.name} | ${t} |`); continue; }
+    const goal = hw ? hw.cost : Infinity;
+    if (solarCost(s) <= Math.min(goal / 4, prefabCost(s)) && buySolar(s)) continue;
+    if (prefabCost(s) <= goal / 3 && buyPrefab(s)) { dcLog.push(`| Prefab Racks ${s.prefab} | ${t} |`); continue; }
+    if (!hw && solarCost(s) <= prefabCost(s) && buySolar(s)) continue;
+    break;
   }
 }
 
@@ -106,6 +123,7 @@ while (s.totalSeconds < hours * 3600) {
     continue;
   }
 
+  if (Math.floor(s.totalSeconds) % 60 === 0) runDatacenter(s);
   // Manual retraining (until Auto-Graduate is bought): when Wisdom at least doubles and the
   // run has had 5 minutes, or Wisdom gain would be 10x, or the run has dragged past 30 minutes.
   if (hasTree(s, "autograd")) continue;
@@ -140,4 +158,9 @@ console.log("\nResearch started:\n");
 console.log("| Project | Started at (h) | Takes (h) |");
 console.log("| --- | --- | --- |");
 for (const r of researchLog) console.log(r);
+console.log("\nDatacenter purchases:\n");
+console.log("| Purchase | At (h) |");
+console.log("| --- | --- |");
+for (const r of dcLog) console.log(r);
+console.log(`\nDatacenter at the end: Solar Garden Lv ${s.solar}, ${s.kilowatts.toFixed(1)} kW banked, Prefab Lv ${s.prefab}.`);
 console.log(`\nNow in lab ${s.labsFounded + 1}: ${runInLab} models, current run ${mins(s.runSeconds)} min, earned ${fmt(s.earnedThisRun)}. Auto-graduations: ${autoRuns}.`);

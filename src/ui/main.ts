@@ -1,10 +1,10 @@
 import "./style.css";
-import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
+import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, HARDWARE, COOLING, PREFAB, SOLAR, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
 import * as G from "../game/engine";
 import { fmt, fmtTime } from "../game/format";
 import { load, save, wipe } from "../game/save";
 
-type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research";
+type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research" | "datacenter";
 let tab: Tab = (new URLSearchParams(location.search).get("tab") as Tab) || "lab";
 let buyMax = false;
 let awayNote: string | null = null;
@@ -67,7 +67,7 @@ function retrainBar(): string {
 function tabs(): string {
   const t = (id: Tab, label: string, show = true) =>
     show ? `<button class="tab ${tab === id ? "on" : ""}" data-action="tab" data-id="${id}">${label}</button>` : "";
-  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}</nav>`;
+  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}${t("datacenter", "Datacenter", G.datacenterUnlocked(s))}</nav>`;
 }
 
 function nextRackGain(): string {
@@ -173,6 +173,33 @@ function research(): string {
   return head + running + shareCtl + avail + more + done;
 }
 
+function datacenter(): string {
+  const kw = (n: number) => `${fmt(n)} kW`;
+  const head = `<div class="tokens center"><b>${kw(s.kilowatts)}</b> banked · +${fmt(G.kwPerSecond(s) * 3600)} kW per hour</div>
+    <div class="small center">The Solar Garden hums along in real time, even while the app is closed. Nothing here ever resets.</div>`;
+  const row = (title: string, small: string, action: string, label: string, ok: boolean, extra = "") => `
+    <div class="row ${extra}">
+      <div class="info"><div class="title">${title}</div><div class="small">${small}</div></div>
+      <button class="buy kw" data-action="${action}" ${ok ? "" : "disabled"}>${label}</button>
+    </div>`;
+  const cur = HARDWARE[s.hardware];
+  const next = G.nextHardware(s);
+  let cool: string;
+  if (s.overclockLeft > 0) cool = `<div class="row keep"><div class="info"><div class="title">❄️ Overclocked!</div>
+      <div class="small">Racks count double for ${fmtTime(s.overclockLeft)} more</div>
+      <div class="bar"><div style="width:${(100 * s.overclockLeft / COOLING.overclockSeconds).toFixed(1)}%"></div></div></div></div>`;
+  else if (s.cooldownLeft > 0) cool = `<div class="row"><div class="info"><div class="title">Cooling down</div>
+      <div class="small">The fans need ${fmtTime(s.cooldownLeft)} to catch their breath</div></div></div>`;
+  else cool = row("Overclock", `Racks count double for ${fmtTime(COOLING.overclockSeconds)}, then a ${fmtTime(COOLING.cooldownSeconds)} cooldown`, "overclock", "Go!", G.canOverclock(s));
+  return head +
+    row(`🌻 Solar Garden <span class="count">Lv ${s.solar}</span>`, `+${SOLAR.kwPerLevelPerHour} kW per hour per level`, "solar", kw(G.solarCost(s)), s.kilowatts >= G.solarCost(s)) +
+    `<div class="row keep"><div class="info"><div class="title">🖥️ ${cur.name}</div><div class="small">Rack bonus is (1 + per Rack)^${cur.power}</div><div class="small flavor">${cur.flavor}</div></div></div>` +
+    (next ? row(`Upgrade to ${next.name}`, `Rack exponent ${cur.power} → ${next.power}. <span class="flavor">${next.flavor}</span>`, "hardware", kw(next.cost), s.kilowatts >= next.cost)
+          : `<div class="small center">You have the finest hardware in the known universe.</div>`) +
+    row(`📦 Prefab Racks <span class="count">Lv ${s.prefab}</span>`, `New Neolabs start with ${s.prefab * PREFAB.racksPerLevel} Racks (+${PREFAB.racksPerLevel} per level)`, "prefab", kw(G.prefabCost(s)), s.kilowatts >= G.prefabCost(s)) +
+    cool;
+}
+
 function wisdom(): string {
   const head = `<div class="tokens center"><b>${fmt(s.wisdom)}</b> Wisdom to spend</div>`;
   const toggle = G.hasTree(s, "autograd")
@@ -239,6 +266,7 @@ function body(): string {
     case "wisdom": return wisdom();
     case "neolab": return neolab();
     case "research": return research();
+    case "datacenter": return datacenter();
   }
 }
 
@@ -270,6 +298,10 @@ app.addEventListener("pointerdown", (e) => {
     case "research": G.startResearch(s, id as never); break;
     case "share": s.autobuyShare = s.autobuyShare <= 0.1 ? 1 : Math.round((s.autobuyShare - 0.25) * 100) / 100 || 0.1; if (s.autobuyShare < 0.1) s.autobuyShare = 0.1; break;
     case "wisdom": G.buyWisdom(s, id as never); break;
+    case "solar": G.buySolar(s); break;
+    case "hardware": G.buyHardware(s); break;
+    case "prefab": G.buyPrefab(s); break;
+    case "overclock": G.overclock(s); break;
     case "autograd": s.autoGraduate = !s.autoGraduate; e.preventDefault(); break;
     case "labup": G.buyLab(s, id as never); break;
     case "neolab":

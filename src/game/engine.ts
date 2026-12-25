@@ -4,7 +4,7 @@ import {
   TIERS, MILESTONE_EVERY, LEARNING_RATE, RACKS, TRICKS, TRICKS_UNLOCK_AT, RETRAIN_AT, wisdomFor,
   ALBUM_BONUS_PER_CAPABILITY, TRAITS, TRAIT_STRENGTH, WISDOM_TREE, OFFLINE, WARM_START, TAP_TOKENS,
   MODEL_NAMES, IDEAS_EXPONENT, NEOLAB_AT, NEOLAB_STEP, inspirationFor, LAB_UPGRADES, LAB_NAMES,
-  RESEARCH, RESEARCH_UNLOCK_LABS, RESEARCH_BASE_SLOTS,
+  RESEARCH, RESEARCH_UNLOCK_LABS, RESEARCH_BASE_SLOTS, SOLAR, HARDWARE, COOLING, PREFAB,
   type TrickId, type TraitId, type WisdomId, type LabId, type ResearchId,
 } from "./config";
 
@@ -43,6 +43,13 @@ export interface GameState {
   research: ResearchId[]; // finished projects
   projects: Project[]; // running projects
   autobuyShare: number; // 0.1 to 1, share of Tokens autobuyers may spend (Teaching Assistants)
+  // Datacenter (forever)
+  kilowatts: number;
+  solar: number; // Solar Garden level
+  hardware: number; // index into HARDWARE
+  prefab: number; // Prefab Racks level
+  overclockLeft: number; // real seconds
+  cooldownLeft: number; // real seconds
   lastSeen: number; // ms timestamp, set by the caller
   totalSeconds: number;
 }
@@ -57,6 +64,7 @@ export function newGame(now = 0): GameState {
     autoGraduate: true, bestRun: 0,
     inspiration: 0, lab: [], labLevels: {}, labsFounded: 0,
     research: [], projects: [], autobuyShare: 1,
+    kilowatts: 0, solar: 1, hardware: 0, prefab: 0, overclockLeft: 0, cooldownLeft: 0,
     lastSeen: now, totalSeconds: 0,
   };
 }
@@ -100,8 +108,11 @@ export function albumMultiplier(s: GameState): number {
  */
 export function rackMultiplier(s: GameState): number {
   const per = hasTree(s, "lasting") ? RACKS.lastingAdd : RACKS.addPerRack;
-  return Math.pow(1 + per * s.racks, RACKS.power) * (has(s, "distill") ? 1 + 0.01 * s.lrLevel : 1);
+  const racks = s.racks * (s.overclockLeft > 0 ? COOLING.rackFactor : 1);
+  return Math.pow(1 + per * racks, rackPower(s)) * (has(s, "distill") ? 1 + 0.01 * s.lrLevel : 1);
 }
+
+export const rackPower = (s: GameState) => HARDWARE[s.hardware]?.power ?? RACKS.power;
 
 export const lrPerLevel = (s: GameState) =>
   hasLab(s, "openoffice") ? LEARNING_RATE.openOfficeSpeed : LEARNING_RATE.speedPerLevel;
@@ -387,6 +398,7 @@ export function foundNeolab(s: GameState, rng: () => number = Math.random): numb
   s.teacher2 = null;
   s.bestRun = 0;
   if (hasLab(s, "seed")) applySeedFunding(s);
+  s.racks = Math.max(s.racks, s.prefab * PREFAB.racksPerLevel);
   s.wisdom = endowmentWisdom(s);
   resetRun(s);
   s.model = { name: modelName(s.album.length + s.labsFounded * 7), trait: null };
@@ -415,6 +427,58 @@ export function setTeacher(s: GameState, index: number | null) {
 export function setTeacher2(s: GameState, index: number | null) {
   if (!hasResearch(s, "attention2")) return;
   s.teacher2 = index !== null && index >= 0 && index < s.album.length && index !== s.teacher ? index : null;
+}
+
+// ---------- datacenter ----------
+
+export const datacenterUnlocked = (s: GameState) => hasResearch(s, "batteries");
+export const kwPerSecond = (s: GameState) =>
+  datacenterUnlocked(s) ? (SOLAR.kwPerLevelPerHour * s.solar) / 3600 : 0;
+export const solarCost = (s: GameState) => SOLAR.baseCost * Math.pow(SOLAR.costGrowth, s.solar - 1);
+export const nextHardware = (s: GameState) => HARDWARE[s.hardware + 1];
+export const prefabCost = (s: GameState) => PREFAB.baseCost * Math.pow(PREFAB.costGrowth, s.prefab);
+
+function spendKw(s: GameState, cost: number): boolean {
+  if (!datacenterUnlocked(s) || s.kilowatts < cost) return false;
+  s.kilowatts -= cost;
+  return true;
+}
+export function buySolar(s: GameState): boolean {
+  if (!spendKw(s, solarCost(s))) return false;
+  s.solar++;
+  return true;
+}
+export function buyHardware(s: GameState): boolean {
+  const next = nextHardware(s);
+  if (!next || !spendKw(s, next.cost)) return false;
+  s.hardware++;
+  return true;
+}
+export function buyPrefab(s: GameState): boolean {
+  if (!spendKw(s, prefabCost(s))) return false;
+  s.prefab++;
+  return true;
+}
+export const canOverclock = (s: GameState) =>
+  datacenterUnlocked(s) && s.overclockLeft <= 0 && s.cooldownLeft <= 0;
+export function overclock(s: GameState): boolean {
+  if (!canOverclock(s)) return false;
+  s.overclockLeft = COOLING.overclockSeconds;
+  return true;
+}
+
+/** Real-time Datacenter clock: Kilowatts and the Cooling cycle. */
+export function tickDatacenter(s: GameState, seconds: number) {
+  s.kilowatts += kwPerSecond(s) * seconds;
+  if (s.overclockLeft > 0) {
+    s.overclockLeft -= seconds;
+    if (s.overclockLeft <= 0) {
+      s.cooldownLeft = COOLING.cooldownSeconds + s.overclockLeft; // carry the overshoot
+      s.overclockLeft = 0;
+    }
+  } else if (s.cooldownLeft > 0) {
+    s.cooldownLeft = Math.max(0, s.cooldownLeft - seconds);
+  }
 }
 
 // ---------- research ----------
@@ -498,7 +562,10 @@ export function step(s: GameState, dt: number, rng: () => number = Math.random, 
   }
   s.runSeconds += dt;
   s.totalSeconds += dt;
-  if (research) tickResearch(s, dt);
+  if (research) {
+    tickResearch(s, dt);
+    tickDatacenter(s, dt);
+  }
   s.wisdom += selfPlayRate(s) * dt;
   runAutomation(s);
   if (autoGraduateReady(s)) {
@@ -526,5 +593,6 @@ export function catchUp(s: GameState, awaySeconds: number): number {
   for (let k = 0; k < steps; k++) step(s, dt, Math.random, false);
   // Research runs on real time, uncapped and unaffected by offline efficiency.
   tickResearch(s, Math.max(0, awaySeconds));
+  tickDatacenter(s, Math.max(0, awaySeconds));
   return Math.max(0, s.earnedThisRun - before);
 }
