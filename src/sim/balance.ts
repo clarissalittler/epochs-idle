@@ -7,6 +7,7 @@ import {
   chooseTrait, setTeacher, tap, canFoundNeolab, inspirationGain, foundNeolab, buyLab, canBuyLab, labCost,
   hasTree, researchAvailable, startResearch, setTeacher2, type GameState,
   datacenterUnlocked, buySolar, solarCost, buyHardware, nextHardware, buyPrefab, prefabCost, overclock,
+  domainsUnlocked, setDomain, domainLevel,
 } from "../game/engine";
 
 const hours = Number(process.argv[2] ?? 12);
@@ -39,6 +40,14 @@ function startProjects(s: GameState) {
 }
 
 const dcLog: string[] = [];
+// Study each Domain up to Mastery in this order.
+const DOMAIN_ORDER = ["astronomy", "gardening", "tinkering", "storytelling", "music", "cooking"] as const;
+function pickDomain(s: GameState) {
+  if (!domainsUnlocked(s)) return;
+  const next = DOMAIN_ORDER.find((d) => domainLevel(s, d) < 25) ?? "astronomy";
+  if (s.domain !== next) setDomain(s, next);
+}
+
 function runDatacenter(s: GameState) {
   if (!datacenterUnlocked(s)) return;
   overclock(s);
@@ -123,7 +132,7 @@ while (s.totalSeconds < hours * 3600) {
     continue;
   }
 
-  if (Math.floor(s.totalSeconds) % 60 === 0) runDatacenter(s);
+  if (Math.floor(s.totalSeconds) % 60 === 0) { runDatacenter(s); pickDomain(s); }
   // Manual retraining (until Auto-Graduate is bought): when Wisdom at least doubles and the
   // run has had 5 minutes, or Wisdom gain would be 10x, or the run has dragged past 30 minutes.
   if (hasTree(s, "autograd")) continue;
@@ -162,5 +171,6 @@ console.log("\nDatacenter purchases:\n");
 console.log("| Purchase | At (h) |");
 console.log("| --- | --- |");
 for (const r of dcLog) console.log(r);
+console.log(`\nDomain levels at the end: ${DOMAIN_ORDER.map((d) => `${d} ${domainLevel(s, d)}`).join(", ")}.`);
 console.log(`\nDatacenter at the end: Solar Garden Lv ${s.solar}, ${s.kilowatts.toFixed(1)} kW banked, Prefab Lv ${s.prefab}.`);
 console.log(`\nNow in lab ${s.labsFounded + 1}: ${runInLab} models, current run ${mins(s.runSeconds)} min, earned ${fmt(s.earnedThisRun)}. Auto-graduations: ${autoRuns}.`);

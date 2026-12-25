@@ -1,6 +1,6 @@
 # Balance simulation
 
-Output of `LAB_PATIENCE=0 npm run sim -- 72`: a greedy bot taps for the first 30 seconds of each run, spends Ideas on Tricks then Learning Rate, builds a Rack whenever one costs under 5% of its Tokens, and trains a new model when Wisdom at least doubles after 5 minutes (until it buys Auto-Graduate). With `LAB_PATIENCE=0` it founds a Neolab as soon as it can (the default, 0.5, waits until that would add half its lifetime Inspiration). It starts the cheapest available research project whenever a slot is free. Once the Datacenter opens it overclocks whenever it can, buys the next hardware generation as soon as it can afford it, and spends spare Kilowatts on the Solar Garden and Prefab Racks. The bot plays around the clock, so real players will be slower.
+Output of `LAB_PATIENCE=0 npm run sim -- 72`: a greedy bot taps for the first 30 seconds of each run, spends Ideas on Tricks then Learning Rate, builds a Rack whenever one costs under 5% of its Tokens, and trains a new model when Wisdom at least doubles after 5 minutes (until it buys Auto-Graduate). With `LAB_PATIENCE=0` it founds a Neolab as soon as it can (the default, 0.5, waits until that would add half its lifetime Inspiration). It starts the cheapest available research project whenever a slot is free. Once the Datacenter opens it overclocks whenever it can, buys the next hardware generation as soon as it can afford it, and spends spare Kilowatts on the Solar Garden and Prefab Racks. It studies one Domain at a time up to Mastery (Astronomy first). It does not attempt Breakthroughs. The bot plays around the clock, so real players will be slower.
 
 Simulated 72 h. Train a New Model needs 1.0e+9 Tokens; Found a Neolab needs 1.0e+25 in one run.
 
@@ -31,61 +31,63 @@ Neolabs founded:
 | Lab | Lab length (min) | Total time (min) | Models trained | Inspiration gained |
 | --- | --- | --- | --- | --- |
 | 1 | 112.9 | 112.9 | 17 | 13 |
-| 2 | 59.9 | 172.7 | 11 | 22 |
-| 3 | 78.5 | 251.2 | 26 | 36 |
-| 4 | 20.8 | 272.0 | 29 | 54 |
-| 5 | 11.6 | 283.6 | 31 | 69 |
-| 6 | 7.9 | 291.5 | 31 | 86 |
-| 7 | 9.3 | 300.8 | 34 | 112 |
-| 8 | 10.3 | 311.1 | 36 | 135 |
-| 9 | 12.5 | 323.6 | 38 | 158 |
-| 10 | 11.6 | 335.1 | 39 | 183 |
-| 11 | 20.5 | 355.6 | 44 | 222 |
-| 12 | 25.6 | 381.3 | 44 | 256 |
-| 13 | 18.5 | 399.8 | 44 | 287 |
-| 14 | 30.3 | 430.1 | 47 | 322 |
-| 15 | 31.3 | 461.3 | 51 | 357 |
-| 16 | 41.3 | 502.6 | 58 | 441 |
-| 17 | 68.7 | 571.3 | 54 | 479 |
-| 18 | 103.2 | 674.5 | 58 | 528 |
-| 19 | 84.2 | 758.7 | 62 | 590 |
-| 20 | 79.5 | 838.1 | 56 | 636 |
-| 21 | 44.3 | 882.4 | 53 | 689 |
-| 22 | 130.9 | 1013.4 | 59 | 744 |
-| 23 | 108.2 | 1121.6 | 65 | 797 |
-| 24 | 107.7 | 1229.3 | 66 | 852 |
-| 25 | 160.2 | 1389.5 | 68 | 911 |
-| 26 | 163.5 | 1553.0 | 72 | 970 |
-| 27 | 117.7 | 1670.8 | 70 | 1038 |
-| 28 | 121.8 | 1792.5 | 67 | 1100 |
-| 29 | 151.8 | 1944.3 | 68 | 1187 |
-| 30 | 232.6 | 2176.9 | 74 | 1261 |
-| 31 | 259.7 | 2436.6 | 73 | 1329 |
-| 32 | 231.4 | 2668.0 | 76 | 1402 |
-| 33 | 317.1 | 2985.1 | 75 | 1482 |
-| 34 | 375.0 | 3360.0 | 75 | 1560 |
-| 35 | 466.4 | 3826.4 | 81 | 1646 |
-| 36 | 311.1 | 4137.4 | 79 | 1721 |
+| 2 | 58.9 | 171.8 | 11 | 22 |
+| 3 | 72.7 | 244.5 | 26 | 36 |
+| 4 | 17.6 | 262.1 | 29 | 54 |
+| 5 | 8.7 | 270.7 | 30 | 68 |
+| 6 | 6.2 | 276.9 | 31 | 87 |
+| 7 | 6.6 | 283.5 | 34 | 114 |
+| 8 | 6.7 | 290.2 | 35 | 134 |
+| 9 | 7.1 | 297.3 | 37 | 160 |
+| 10 | 7.2 | 304.5 | 39 | 184 |
+| 11 | 13.0 | 317.4 | 43 | 223 |
+| 12 | 14.9 | 332.4 | 44 | 251 |
+| 13 | 13.4 | 345.8 | 44 | 283 |
+| 14 | 11.0 | 356.7 | 44 | 319 |
+| 15 | 16.5 | 373.2 | 47 | 359 |
+| 16 | 21.7 | 395.0 | 51 | 398 |
+| 17 | 33.9 | 428.9 | 50 | 434 |
+| 18 | 71.5 | 500.4 | 60 | 527 |
+| 19 | 79.3 | 579.7 | 56 | 589 |
+| 20 | 92.7 | 672.4 | 60 | 635 |
+| 21 | 80.1 | 752.4 | 64 | 692 |
+| 22 | 91.6 | 844.0 | 59 | 742 |
+| 23 | 104.2 | 948.2 | 59 | 792 |
+| 24 | 138.6 | 1086.8 | 64 | 858 |
+| 25 | 100.4 | 1187.3 | 63 | 915 |
+| 26 | 87.4 | 1274.7 | 65 | 972 |
+| 27 | 107.5 | 1382.2 | 71 | 1038 |
+| 28 | 201.9 | 1584.0 | 74 | 1102 |
+| 29 | 90.6 | 1674.7 | 70 | 1197 |
+| 30 | 127.2 | 1801.8 | 66 | 1260 |
+| 31 | 116.4 | 1918.2 | 67 | 1329 |
+| 32 | 164.7 | 2082.9 | 69 | 1405 |
+| 33 | 326.6 | 2409.5 | 73 | 1490 |
+| 34 | 267.3 | 2676.8 | 79 | 1564 |
+| 35 | 348.2 | 3025.0 | 76 | 1642 |
+| 36 | 440.4 | 3465.4 | 76 | 1720 |
+| 37 | 590.8 | 4056.2 | 84 | 1813 |
+| 38 | 170.3 | 4226.5 | 73 | 1891 |
 
 Research started:
 
 | Project | Started at (h) | Takes (h) |
 | --- | --- | --- |
 | Lab Assistant | 3.2 | 0.5 |
-| Longer Attention | 3.7 | 1 |
-| Better Batteries | 3.7 | 2 |
-| Wisdom Well | 4.7 | 3 |
+| Longer Attention | 3.8 | 1 |
+| Better Batteries | 3.8 | 2 |
+| Wisdom Well | 4.8 | 3 |
 | Overnight Curriculum | 5.8 | 4 |
-| Idea Incubator | 7.7 | 6 |
+| Idea Incubator | 7.8 | 6 |
 | Daydream Engines | 9.8 | 8 |
-| Trait Genetics | 13.8 | 12 |
+| Trait Genetics | 13.9 | 12 |
 | Permanent Tricks | 17.8 | 12 |
 | Milestone Maestro | 25.9 | 16 |
 | Night Owls | 29.9 | 24 |
-| Self-Play | 41.9 | 24 |
+| Self-Play | 42.0 | 24 |
 | Inspired Founders | 53.9 | 24 |
 | Teaching Assistants | 53.9 | 48 |
-| Mixture of Experts | 65.9 | 48 |
+| Mixture of Experts | 66.3 | 48 |
 
 Datacenter purchases:
 
@@ -96,6 +98,8 @@ Datacenter purchases:
 | Prefab Racks 1 | 36.8 |
 | Photonic Loom | 66.6 |
 
-Datacenter at the end: Solar Garden Lv 8, 86.5 kW banked, Prefab Lv 1.
+Domain levels at the end: astronomy 20, gardening 0, tinkering 0, storytelling 0, music 0, cooking 0.
 
-Now in lab 37: 73 models, current run 7.1 min, earned 6.9e+123. Auto-graduations: 1980.
+Datacenter at the end: Solar Garden Lv 8, 86.3 kW banked, Prefab Lv 1.
+
+Now in lab 39: 59 models, current run 1.1 min, earned 1.6e+116. Auto-graduations: 2075.

@@ -213,6 +213,37 @@ export const COOLING = { overclockSeconds: 3600, cooldownSeconds: 3600, rackFact
 /** Prefab Racks: each level gives every new lab 5 Racks to start with. */
 export const PREFAB = { racksPerLevel: 5, baseCost: 50, costGrowth: 3 };
 
+// ---------- Domains: what each model studies (forever) ----------
+
+export type DomainId = "music" | "cooking" | "gardening" | "astronomy" | "storytelling" | "tinkering";
+export interface DomainDef { id: DomainId; name: string; icon: string; perk: string; flavor: string }
+export const DOMAINS: DomainDef[] = [
+  { id: "music", icon: "🎵", name: "Music", perk: "Learning Rate levels get stronger", flavor: "Humming helps the gradients flow" },
+  { id: "cooking", icon: "🍳", name: "Cooking", perk: "Offline progress +5% per level", flavor: "Slow-cooked overnight" },
+  { id: "gardening", icon: "🌱", name: "Gardening", perk: "Ideas +10% per level", flavor: "Ideas need sunlight and patience" },
+  { id: "astronomy", icon: "🔭", name: "Astronomy", perk: "Tiers 5 and up +10% per level", flavor: "Looking up helps you think big" },
+  { id: "storytelling", icon: "📖", name: "Storytelling", perk: "Family Album bonus +10% per level", flavor: "Every model has a story worth telling" },
+  { id: "tinkering", icon: "🔧", name: "Tinkering", perk: "Racks 15% cheaper per level (compounding)", flavor: "Screwdrivers, string and enthusiasm" },
+];
+/** XP to go from level L to L+1. Domain levels have no cap. */
+export const DOMAIN_XP = { base: 100, growth: 1.35, unlockLabs: 1, mastery: 25 };
+export const domainLevelCost = (level: number) => DOMAIN_XP.base * Math.pow(DOMAIN_XP.growth, level);
+
+// ---------- Breakthroughs: challenge runs with permanent rewards ----------
+
+export type BreakthroughId = "tiny" | "nocoffee" | "speedrun" | "unplugged" | "lonely" | "overthinker";
+export interface BreakthroughDef { id: BreakthroughId; name: string; rule: string; reward: string; goals: number[]; limits?: number[] }
+export const BREAKTHROUGHS: BreakthroughDef[] = [
+  { id: "tiny", name: "Tiny Model", rule: "Only the first 4 generator tiers", reward: "Tiers 1 to 4 output ×2 per tier cleared", goals: [1e12, 1e20, 1e30] },
+  { id: "nocoffee", name: "No Coffee", rule: "No Tricks at all", reward: "Ideas grow faster with Tokens (exponent +0.01 per tier cleared)", goals: [1e15, 1e30, 1e50] },
+  { id: "speedrun", name: "Speedrun", rule: "Reach the goal before the clock runs out", reward: "Wisdom from training ×(1 + tiers cleared)", goals: [1e12, 1e25, 1e45], limits: [180, 300, 600] },
+  { id: "unplugged", name: "Unplugged", rule: "Racks do nothing", reward: "Each Rack adds +0.25 more per tier cleared", goals: [1e15, 1e30, 1e50] },
+  { id: "lonely", name: "Lonely Learner", rule: "The Family Album gives no bonus", reward: "Album bonus ×(1 + 0.5 per tier cleared)", goals: [1e15, 1e30, 1e50] },
+  { id: "overthinker", name: "Overthinker", rule: "Ideas ×10 but Tokens ÷1000", reward: "Ideas ×2 per tier cleared", goals: [1e15, 1e30, 1e50] },
+];
+export const BREAKTHROUGH_UNLOCK_LABS = 3;
+export const BREAKTHROUGH_TIERS = ["I", "II", "III"];
+
 export const OFFLINE = { baseEfficiency: 0.5, baseCapHours: 8, nightCapHours: 24 };
 export const WARM_START = { seconds: 30, speed: 3 };
 export const TAP_TOKENS = 1;

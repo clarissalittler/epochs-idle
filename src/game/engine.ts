@@ -5,6 +5,8 @@ import {
   ALBUM_BONUS_PER_CAPABILITY, TRAITS, TRAIT_STRENGTH, WISDOM_TREE, OFFLINE, WARM_START, TAP_TOKENS,
   MODEL_NAMES, IDEAS_EXPONENT, NEOLAB_AT, NEOLAB_STEP, inspirationFor, LAB_UPGRADES, LAB_NAMES,
   RESEARCH, RESEARCH_UNLOCK_LABS, RESEARCH_BASE_SLOTS, SOLAR, HARDWARE, COOLING, PREFAB,
+  DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_UNLOCK_LABS,
+  type DomainId, type BreakthroughId,
   type TrickId, type TraitId, type WisdomId, type LabId, type ResearchId,
 } from "./config";
 
@@ -50,6 +52,13 @@ export interface GameState {
   prefab: number; // Prefab Racks level
   overclockLeft: number; // real seconds
   cooldownLeft: number; // real seconds
+  // Domains (forever; the choice sticks from model to model)
+  domain: DomainId | null;
+  domains: Partial<Record<DomainId, { level: number; xp: number }>>;
+  // Breakthroughs (cleared tiers are forever; a challenge lasts one run)
+  breakthroughs: Partial<Record<BreakthroughId, number>>;
+  challenge: { id: BreakthroughId; tier: number } | null;
+  challengeNote: string | null;
   lastSeen: number; // ms timestamp, set by the caller
   totalSeconds: number;
 }
@@ -65,13 +74,22 @@ export function newGame(now = 0): GameState {
     inspiration: 0, lab: [], labLevels: {}, labsFounded: 0,
     research: [], projects: [], autobuyShare: 1,
     kilowatts: 0, solar: 1, hardware: 0, prefab: 0, overclockLeft: 0, cooldownLeft: 0,
+    domain: null, domains: {}, breakthroughs: {}, challenge: null, challengeNote: null,
     lastSeen: now, totalSeconds: 0,
   };
 }
 
 // ---------- ownership helpers ----------
 
-const has = (s: GameState, id: TrickId) => s.tricks.includes(id);
+const has = (s: GameState, id: TrickId) => s.tricks.includes(id) && !inChallenge(s, "nocoffee");
+export const inChallenge = (s: GameState, id: BreakthroughId) => s.challenge?.id === id;
+export const cleared = (s: GameState, id: BreakthroughId) => s.breakthroughs[id] ?? 0;
+export const domainLevel = (s: GameState, id: DomainId) => s.domains[id]?.level ?? 0;
+/** Perk strength: the level, doubled once the Domain is Mastered. */
+export const domainPower = (s: GameState, id: DomainId) => {
+  const l = domainLevel(s, id);
+  return l >= DOMAIN_XP.mastery ? 2 * l : l;
+};
 export const hasTree = (s: GameState, id: WisdomId) => s.tree.includes(id);
 export const treeLevel = (s: GameState, id: WisdomId) => s.treeLevels[id] ?? 0;
 export const hasLab = (s: GameState, id: LabId) => s.lab.includes(id);
@@ -99,7 +117,9 @@ export const capability = (s: GameState) => (s.earnedThisRun < 1 ? 0 : Math.log1
 export function albumMultiplier(s: GameState): number {
   const sum = s.album.reduce((t, a) => t + a.capability, 0);
   const boost = (hasTree(s, "album") ? 1.5 : 1) * (1 + 0.25 * treeLevel(s, "memories"));
-  return 1 + sum * ALBUM_BONUS_PER_CAPABILITY * boost;
+  if (inChallenge(s, "lonely")) return 1;
+  return 1 + sum * ALBUM_BONUS_PER_CAPABILITY * boost * (1 + 0.1 * domainPower(s, "storytelling")) *
+    (1 + 0.5 * cleared(s, "lonely"));
 }
 
 /**
@@ -107,15 +127,18 @@ export function albumMultiplier(s: GameState): number {
  * Racks grow with the log of Tokens; compounding (per ^ racks) made runs blow up.
  */
 export function rackMultiplier(s: GameState): number {
-  const per = hasTree(s, "lasting") ? RACKS.lastingAdd : RACKS.addPerRack;
+  if (inChallenge(s, "unplugged")) return 1;
+  const per = (hasTree(s, "lasting") ? RACKS.lastingAdd : RACKS.addPerRack) + 0.25 * cleared(s, "unplugged");
   const racks = s.racks * (s.overclockLeft > 0 ? COOLING.rackFactor : 1);
   return Math.pow(1 + per * racks, rackPower(s)) * (has(s, "distill") ? 1 + 0.01 * s.lrLevel : 1);
 }
 
 export const rackPower = (s: GameState) => HARDWARE[s.hardware]?.power ?? RACKS.power;
 
-export const lrPerLevel = (s: GameState) =>
-  hasLab(s, "openoffice") ? LEARNING_RATE.openOfficeSpeed : LEARNING_RATE.speedPerLevel;
+export const lrPerLevel = (s: GameState) => {
+  const music = domainPower(s, "music");
+  return (hasLab(s, "openoffice") ? LEARNING_RATE.openOfficeSpeed : LEARNING_RATE.speedPerLevel) + 0.04 * music / (music + 20);
+};
 
 export const speed = (s: GameState) =>
   Math.pow(lrPerLevel(s), s.lrLevel) *
@@ -124,7 +147,7 @@ export const speed = (s: GameState) =>
 /** Boosts that apply to Token output only (applying them per tier would compound through the cascade). */
 export const globalMultiplier = (s: GameState) =>
   rackMultiplier(s) * albumMultiplier(s) *
-  (1 + treeLevel(s, "roots")) * Math.pow(3, labLevel(s, "alumni"));
+  (1 + treeLevel(s, "roots")) * Math.pow(3, labLevel(s, "alumni")) * (inChallenge(s, "overthinker") ? 1e-3 : 1);
 
 export const milestoneEvery = (s: GameState) =>
   hasResearch(s, "maestro") ? (has(s, "bigbatch") ? 12 : 15) : has(s, "bigbatch") ? 20 : MILESTONE_EVERY;
@@ -148,6 +171,8 @@ export function tierMultiplier(s: GameState, i: number): number {
   if (i === 0) m *= 1 + 2 * traitStrength(s, "curious");
   if (i >= 4) m *= 1 + traitStrength(s, "dreamy");
   if (hasResearch(s, "experts")) m *= 1 + 0.5 * tiersUnlocked(s);
+  if (i >= 4) m *= 1 + 0.1 * domainPower(s, "astronomy");
+  if (i < 4) m *= Math.pow(2, cleared(s, "tiny"));
   if (i === 0) m *= globalMultiplier(s);
   return m;
 }
@@ -174,10 +199,12 @@ export const tokensPerSecond = (s: GameState) => tierOutput(s, 0);
 
 export const ideasMultiplier = (s: GameState) =>
   (hasTree(s, "quickstudy") ? 1.5 : 1) * Math.pow(1.25, treeLevel(s, "curiousminds")) *
-  Math.pow(1.5, labLevel(s, "ideafactory"));
+  Math.pow(1.5, labLevel(s, "ideafactory")) * (1 + 0.1 * domainPower(s, "gardening")) *
+  Math.pow(2, cleared(s, "overthinker")) * (inChallenge(s, "overthinker") ? 10 : 1);
 
 const giftIdeas = (s: GameState) => (hasTree(s, "gifts") ? 10 : 0);
-export const ideasExponent = (s: GameState) => (hasResearch(s, "incubator") ? 0.28 : IDEAS_EXPONENT);
+export const ideasExponent = (s: GameState) =>
+  (hasResearch(s, "incubator") ? 0.28 : IDEAS_EXPONENT) + 0.01 * cleared(s, "nocoffee");
 
 /** Ideas earned so far this run, from Tokens earned (spending Tokens never lowers it). */
 export const ideasEarned = (s: GameState) =>
@@ -201,7 +228,8 @@ export const lrCost = (s: GameState) =>
   Math.ceil(LEARNING_RATE.baseCost * Math.pow(LEARNING_RATE.costGrowth, s.lrLevel) *
   Math.max(0.2, 1 - 0.2 * traitStrength(s, "studious")));
 export const rackCost = (s: GameState) =>
-  RACKS.baseCost * Math.pow(hasLab(s, "hardware") ? RACKS.cheapGrowth : RACKS.costGrowth, s.racks);
+  RACKS.baseCost * Math.pow(hasLab(s, "hardware") ? RACKS.cheapGrowth : RACKS.costGrowth, s.racks) *
+  Math.pow(0.85, domainPower(s, "tinkering"));
 
 export function wisdomCost(s: GameState, id: WisdomId): number {
   const def = WISDOM_TREE.find((w) => w.id === id)!;
@@ -215,6 +243,7 @@ export function labCost(s: GameState, id: LabId): number {
 // ---------- unlocks ----------
 
 export function tierUnlocked(s: GameState, i: number): boolean {
+  if (i >= 4 && inChallenge(s, "tiny")) return false;
   const gate = TIERS[i].research;
   if (gate && !hasResearch(s, gate)) return false;
   return s.earnedThisRun >= TIERS[i].unlockAt || s.tiers[i].bought > 0;
@@ -223,7 +252,8 @@ export const tricksUnlocked = (s: GameState) => s.earnedThisRun >= TRICKS_UNLOCK
 export const racksUnlocked = (s: GameState) => s.earnedThisRun >= RACKS.unlockAt || s.racks > 0;
 export const canRetrain = (s: GameState) => s.earnedThisRun >= RETRAIN_AT;
 export const wisdomGain = (s: GameState) =>
-  wisdomFor(s.earnedThisRun) * Math.pow(2, labLevel(s, "founders")) * (hasResearch(s, "wisdomwell") ? 10 : 1);
+  wisdomFor(s.earnedThisRun) * Math.pow(2, labLevel(s, "founders")) * (hasResearch(s, "wisdomwell") ? 10 : 1) *
+  (1 + cleared(s, "speedrun"));
 export const neolabTarget = (s: GameState) => NEOLAB_AT * Math.pow(NEOLAB_STEP, s.labsFounded);
 export const canFoundNeolab = (s: GameState) => Math.max(s.bestRun, s.earnedThisRun) >= neolabTarget(s);
 export const neolabUnlocked = (s: GameState) => canFoundNeolab(s) || s.labsFounded > 0;
@@ -272,7 +302,7 @@ export function buyTierMax(s: GameState, i: number, budget = s.tokens): number {
 
 export function buyTrick(s: GameState, id: TrickId): boolean {
   const def = TRICKS.find((t) => t.id === id)!;
-  if (has(s, id) || !tricksUnlocked(s) || !spendIdeas(s, def.cost)) return false;
+  if (s.tricks.includes(id) || inChallenge(s, "nocoffee") || !tricksUnlocked(s) || !spendIdeas(s, def.cost)) return false;
   s.tricks.push(id);
   return true;
 }
@@ -335,6 +365,8 @@ export function buyLab(s: GameState, id: LabId): boolean {
 export function retrain(s: GameState, rng: () => number = Math.random): number {
   if (!canRetrain(s)) return 0;
   const gain = wisdomGain(s);
+  gainDomainXp(s);
+  endChallenge(s);
   s.album.push({ name: s.model.name, trait: s.model.trait ?? "curious", capability: capability(s) });
   s.wisdom += gain;
   s.wisdomEarned += gain;
@@ -380,6 +412,8 @@ function applySeedFunding(s: GameState) {
 export function foundNeolab(s: GameState, rng: () => number = Math.random): number {
   if (!canFoundNeolab(s)) return 0;
   const gain = inspirationGain(s);
+  if (canRetrain(s)) gainDomainXp(s);
+  endChallenge(s);
   const lastModel: Ancestor = { name: s.model.name, trait: s.model.trait ?? "curious", capability: capability(s) };
   const fame = hasLab(s, "halloffame")
     ? [...s.album, lastModel].sort((a, b) => b.capability - a.capability).slice(0, 3)
@@ -404,6 +438,66 @@ export function foundNeolab(s: GameState, rng: () => number = Math.random): numb
   s.model = { name: modelName(s.album.length + s.labsFounded * 7), trait: null };
   s.traitChoices = drawTraits(3, rng);
   return gain;
+}
+
+// ---------- Domains ----------
+
+export const domainsUnlocked = (s: GameState) => s.labsFounded >= DOMAIN_XP.unlockLabs;
+/** XP a graduating model gives its Domain: its Capability (log10 of Tokens earned in its run). */
+export const domainXpGain = (s: GameState) => (domainsUnlocked(s) && s.domain ? Math.floor(capability(s)) : 0);
+export function setDomain(s: GameState, id: DomainId | null) {
+  if (domainsUnlocked(s)) s.domain = id;
+}
+function gainDomainXp(s: GameState) {
+  const xp = domainXpGain(s);
+  if (!xp || !s.domain) return;
+  const d = s.domains[s.domain] ?? { level: 0, xp: 0 };
+  d.xp += xp;
+  while (d.xp >= domainLevelCost(d.level)) {
+    d.xp -= domainLevelCost(d.level);
+    d.level++;
+  }
+  s.domains[s.domain] = d;
+}
+
+// ---------- Breakthroughs ----------
+
+export const breakthroughsUnlocked = (s: GameState) => s.labsFounded >= BREAKTHROUGH_UNLOCK_LABS;
+export const breakthroughDef = (id: BreakthroughId) => BREAKTHROUGHS.find((b) => b.id === id)!;
+export const canStartBreakthrough = (s: GameState, id: BreakthroughId) =>
+  breakthroughsUnlocked(s) && !s.challenge && !s.traitChoices && cleared(s, id) < breakthroughDef(id).goals.length;
+/** Start the next tier of a Breakthrough: the current run restarts under its rule. */
+export function startBreakthrough(s: GameState, id: BreakthroughId): boolean {
+  if (!canStartBreakthrough(s, id)) return false;
+  s.bestRun = Math.max(s.bestRun, s.earnedThisRun);
+  resetRun(s);
+  s.challenge = { id, tier: cleared(s, id) };
+  s.challengeNote = null;
+  return true;
+}
+export function abandonBreakthrough(s: GameState) {
+  if (!s.challenge) return;
+  s.challengeNote = `Left ${breakthroughDef(s.challenge.id).name}. You can try again any time.`;
+  s.challenge = null;
+  resetRun(s);
+}
+function endChallenge(s: GameState) {
+  s.challenge = null;
+}
+/** Check the running Breakthrough: clear it at the goal, or end it when the clock runs out. */
+function checkBreakthrough(s: GameState) {
+  const c = s.challenge;
+  if (!c) return;
+  const def = breakthroughDef(c.id);
+  const limit = def.limits?.[c.tier];
+  if (s.earnedThisRun >= def.goals[c.tier]) {
+    s.breakthroughs[c.id] = c.tier + 1;
+    s.challenge = null;
+    s.challengeNote = `Breakthrough! ${def.name} cleared. The rules are lifted and the run carries on.`;
+  } else if (limit !== undefined && s.runSeconds > limit) {
+    s.challenge = null;
+    s.challengeNote = `Out of time on ${def.name}. The run carries on normally; try again whenever you like.`;
+  }
 }
 
 export function drawTraits(n: number, rng: () => number): TraitId[] {
@@ -531,7 +625,7 @@ export const selfPlayRate = (s: GameState) =>
 
 /** Auto-Graduate fires when a retrain would at least double this lab's Wisdom. */
 export const autoGraduateReady = (s: GameState) =>
-  hasTree(s, "autograd") && s.autoGraduate && canRetrain(s) && !s.traitChoices &&
+  hasTree(s, "autograd") && s.autoGraduate && canRetrain(s) && !s.traitChoices && !s.challenge &&
   wisdomGain(s) >= Math.max(1, s.wisdomEarned);
 
 function runAutomation(s: GameState) {
@@ -568,6 +662,7 @@ export function step(s: GameState, dt: number, rng: () => number = Math.random, 
   }
   s.wisdom += selfPlayRate(s) * dt;
   runAutomation(s);
+  checkBreakthrough(s);
   if (autoGraduateReady(s)) {
     const trait = s.model.trait;
     retrain(s, rng);
@@ -580,7 +675,7 @@ export function step(s: GameState, dt: number, rng: () => number = Math.random, 
 
 export const offlineEfficiency = (s: GameState) =>
   (has(s, "nap") ? 1 : OFFLINE.baseEfficiency) * (1 + traitStrength(s, "patient")) *
-  (hasResearch(s, "overnight") ? 2 : 1);
+  (hasResearch(s, "overnight") ? 2 : 1) * (1 + 0.05 * domainPower(s, "cooking"));
 export const offlineCapSeconds = (s: GameState) =>
   ((hasTree(s, "night") ? OFFLINE.nightCapHours : OFFLINE.baseCapHours) + (hasResearch(s, "overnight") ? 24 : 0)) * 3600;
 

@@ -344,3 +344,99 @@ describe("Datacenter", () => {
     expect(s.research).toContain("batteries");
   });
 });
+
+describe("Domains", () => {
+  const lab = () => {
+    const s = G.newGame(0);
+    s.labsFounded = 1;
+    return s;
+  };
+
+  it("a graduating model gives its Domain XP equal to its Capability", () => {
+    const s = lab();
+    G.setDomain(s, "gardening");
+    s.earnedThisRun = 1e40;
+    G.retrain(s, () => 0);
+    expect(s.domains.gardening).toEqual({ level: 0, xp: 40 });
+    expect(s.domain).toBe("gardening"); // the choice sticks
+  });
+
+  it("levels up with rising XP costs and boosts its perk", () => {
+    const s = lab();
+    const before = G.ideasMultiplier(s);
+    G.setDomain(s, "gardening");
+    s.domains.gardening = { level: 0, xp: 90 };
+    s.earnedThisRun = 1e100; // 100 XP more: level 1 costs 100, level 2 costs 135
+    G.retrain(s, () => 0);
+    expect(s.domains.gardening!.level).toBe(1);
+    expect(s.domains.gardening!.xp).toBeCloseTo(90);
+    expect(G.ideasMultiplier(s)).toBeCloseTo(before * 1.1);
+  });
+
+  it("Mastery at level 25 doubles the perk", () => {
+    const s = lab();
+    s.domains.tinkering = { level: 24, xp: 0 };
+    expect(G.domainPower(s, "tinkering")).toBe(24);
+    s.domains.tinkering.level = 25;
+    expect(G.domainPower(s, "tinkering")).toBe(50);
+  });
+
+  it("is locked before the first Neolab", () => {
+    const s = G.newGame(0);
+    G.setDomain(s, "music");
+    expect(s.domain).toBe(null);
+  });
+});
+
+describe("Breakthroughs", () => {
+  const lab = () => {
+    const s = G.newGame(0);
+    s.labsFounded = 3;
+    return s;
+  };
+
+  it("Tiny Model locks tiers past 4 and clears at its goal", () => {
+    const s = lab();
+    s.earnedThisRun = 1e40;
+    expect(G.startBreakthrough(s, "tiny")).toBe(true);
+    expect(s.earnedThisRun).toBe(0);
+    s.earnedThisRun = 1e40;
+    expect(G.tierUnlocked(s, 4)).toBe(false);
+    expect(G.tierUnlocked(s, 3)).toBe(true);
+    G.step(s, 0.1);
+    expect(s.challenge).toBe(null);
+    expect(G.cleared(s, "tiny")).toBe(1);
+    expect(G.tierUnlocked(s, 4)).toBe(true);
+  });
+
+  it("Speedrun ends when the clock runs out, without a reward", () => {
+    const s = lab();
+    G.startBreakthrough(s, "speedrun");
+    s.runSeconds = 181;
+    G.step(s, 0.1);
+    expect(s.challenge).toBe(null);
+    expect(G.cleared(s, "speedrun")).toBe(0);
+    expect(s.challengeNote).toMatch(/Out of time/);
+  });
+
+  it("No Coffee switches Tricks off, and its reward speeds up Ideas", () => {
+    const s = lab();
+    s.tricks = ["coffee"];
+    s.research = ["permatricks"];
+    G.startBreakthrough(s, "nocoffee");
+    expect(s.tricks).toEqual(["coffee"]); // kept, just switched off
+    expect(G.buyTrick(s, "flashcards")).toBe(false);
+    const base = G.ideasExponent(s);
+    s.breakthroughs.nocoffee = 2;
+    expect(G.ideasExponent(s)).toBeCloseTo(base + 0.02);
+  });
+
+  it("Auto-Graduate waits during a Breakthrough", () => {
+    const s = lab();
+    s.tree = ["autograd"];
+    G.startBreakthrough(s, "unplugged");
+    s.earnedThisRun = 1e12;
+    expect(G.autoGraduateReady(s)).toBe(false);
+    expect(G.rackMultiplier(s)).toBe(1);
+  });
+});

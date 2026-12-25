@@ -53,3 +53,4 @@ footer { text-align: center; margin: 24px 0; }
 .buy:disabled { background: var(--line); }
 .retrain.neo { background: var(--keep); }
 nav { flex-wrap: wrap; }
+.challenge { background: var(--accent2); color: #fff; border-radius: 8px; padding: 4px; margin: 4px 0; }

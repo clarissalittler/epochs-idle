@@ -15,6 +15,12 @@ Datacenter ever resets.
 Research projects (opened by the second Neolab) run in real time, from 30 minutes to
 3 days, and each unlocks something big.
 
+After the first Neolab, each model studies a **Domain** (Music, Cooking, Gardening,
+Astronomy, Storytelling, Tinkering). Graduating models give their Domain XP; levels
+never reset and have no cap, and level 25 is Mastery. After the third Neolab,
+**Breakthroughs** are challenge runs with odd rules (only 4 tiers, no Tricks, no Racks...)
+that give permanent rewards over three tiers.
+
 Design doc: https://claude.ai/artifact/Y4raRuVURVG2wSHJDJHugG
 
 ## Play
@@ -46,5 +52,5 @@ install it as an app. It works offline after the first load.
 
 ## Not built yet
 
-Domains, Breakthrough challenges, model postcards and the daily question from the design
+Model postcards and the daily question from the design
 doc, and a third layer for when Neolabs settle at 1 to 3 hours each.

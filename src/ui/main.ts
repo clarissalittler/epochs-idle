@@ -1,10 +1,10 @@
 import "./style.css";
-import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, HARDWARE, COOLING, PREFAB, SOLAR, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
+import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, HARDWARE, COOLING, PREFAB, SOLAR, DOMAINS, DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_TIERS, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
 import * as G from "../game/engine";
 import { fmt, fmtTime } from "../game/format";
 import { load, save, wipe } from "../game/save";
 
-type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research" | "datacenter";
+type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research" | "datacenter" | "domains" | "breakthroughs";
 let tab: Tab = (new URLSearchParams(location.search).get("tab") as Tab) || "lab";
 let buyMax = false;
 let awayNote: string | null = null;
@@ -67,7 +67,7 @@ function retrainBar(): string {
 function tabs(): string {
   const t = (id: Tab, label: string, show = true) =>
     show ? `<button class="tab ${tab === id ? "on" : ""}" data-action="tab" data-id="${id}">${label}</button>` : "";
-  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}${t("datacenter", "Datacenter", G.datacenterUnlocked(s))}</nav>`;
+  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}${t("datacenter", "Datacenter", G.datacenterUnlocked(s))}${t("domains", "Domains", G.domainsUnlocked(s))}${t("breakthroughs", "Breakthroughs", G.breakthroughsUnlocked(s))}</nav>`;
 }
 
 function nextRackGain(): string {
@@ -200,6 +200,53 @@ function datacenter(): string {
     cool;
 }
 
+function domains(): string {
+  const xp = G.domainXpGain(s);
+  const head = `<div class="tokens center">${s.domain ? `Your models study <b>${DOMAINS.find((d) => d.id === s.domain)!.name}</b>` : "Pick a Domain for your models to study"}</div>
+    <div class="small center">Each model that graduates gives its Domain XP equal to its Capability${xp ? ` (this one: ${fmt(xp)} XP)` : ""}. Domain levels never reset, and level ${DOMAIN_XP.mastery} is Mastery, which doubles the perk.</div>`;
+  return head + DOMAINS.map((d) => {
+    const st = s.domains[d.id] ?? { level: 0, xp: 0 };
+    const need = domainLevelCost(st.level);
+    const mastered = st.level >= DOMAIN_XP.mastery;
+    const on = s.domain === d.id;
+    return `
+    <div class="row ${on ? "keep" : ""}">
+      <div class="info"><div class="title">${d.icon} ${d.name} <span class="count">Lv ${st.level}${mastered ? " ⭐ Mastered" : ""}</span></div>
+      <div class="small">${d.perk}${mastered ? " (doubled)" : ""}</div>
+      <div class="bar"><div style="width:${(100 * st.xp / need).toFixed(1)}%"></div></div>
+      <div class="small flavor">${fmt(st.xp)} / ${fmt(need)} XP · ${d.flavor}</div></div>
+      <button class="buy" data-action="domain" data-id="${d.id}" ${on ? "disabled" : ""}>${on ? "Studying" : "Study"}</button>
+    </div>`;
+  }).join("");
+}
+
+function breakthroughs(): string {
+  const c = s.challenge;
+  let head = `<div class="small center">Breakthroughs are challenge runs with different rules. Starting one restarts your current run without graduating it. Reach the goal to clear it for a permanent reward, then the run carries on normally. Each has three tiers.</div>`;
+  if (s.challengeNote) head = `<div class="tokens center small">${s.challengeNote}</div>` + head;
+  if (c) {
+    const def = G.breakthroughDef(c.id);
+    const goal = def.goals[c.tier];
+    const limit = def.limits?.[c.tier];
+    const pct = Math.min(100, 100 * Math.log10(Math.max(1, s.earnedThisRun)) / Math.log10(goal));
+    head += `<div class="row keep"><div class="info"><div class="title">⚡ ${def.name} ${BREAKTHROUGH_TIERS[c.tier]}</div>
+      <div class="small">${def.rule}. Goal: ${fmt(goal)} Tokens this run${limit ? ` within ${fmtTime(limit)} (${fmtTime(Math.max(0, limit - s.runSeconds))} left)` : ""}.</div>
+      <div class="bar"><div style="width:${pct.toFixed(1)}%"></div></div></div>
+      <button class="buy" data-action="abandon">Give up</button></div>`;
+  }
+  return head + BREAKTHROUGHS.map((b) => {
+    const done = G.cleared(s, b.id);
+    const maxed = done >= b.goals.length;
+    const goal = maxed ? "" : ` Next goal (${BREAKTHROUGH_TIERS[done]}): ${fmt(b.goals[done])} Tokens${b.limits ? ` within ${fmtTime(b.limits[done])}` : ""}.`;
+    return `
+    <div class="row ${maxed ? "owned" : ""}">
+      <div class="info"><div class="title">${b.name} <span class="count">${done}/${b.goals.length}</span></div>
+      <div class="small">Rule: ${b.rule}.${goal}</div><div class="small flavor">Reward: ${b.reward}</div></div>
+      <button class="buy wis" data-action="breakthrough" data-id="${b.id}" ${G.canStartBreakthrough(s, b.id) ? "" : "disabled"}>${maxed ? "Cleared" : "Start"}</button>
+    </div>`;
+  }).join("");
+}
+
 function wisdom(): string {
   const head = `<div class="tokens center"><b>${fmt(s.wisdom)}</b> Wisdom to spend</div>`;
   const toggle = G.hasTree(s, "autograd")
@@ -267,12 +314,15 @@ function body(): string {
     case "neolab": return neolab();
     case "research": return research();
     case "datacenter": return datacenter();
+    case "domains": return domains();
+    case "breakthroughs": return breakthroughs();
   }
 }
 
 let last = "";
 function render() {
-  const html = header() + tabs() + `<main>${body()}</main>` +
+  const banner = s.challenge ? `<div class="small center challenge">⚡ Breakthrough: ${G.breakthroughDef(s.challenge.id).name} ${BREAKTHROUGH_TIERS[s.challenge.tier]}</div>` : "";
+  const html = header() + tabs() + banner + `<main>${body()}</main>` +
     `<footer class="small"><button class="link" data-action="reset">Wipe save</button></footer>` + modal();
   if (html !== last) {
     app.innerHTML = html;
@@ -302,6 +352,11 @@ app.addEventListener("pointerdown", (e) => {
     case "hardware": G.buyHardware(s); break;
     case "prefab": G.buyPrefab(s); break;
     case "overclock": G.overclock(s); break;
+    case "domain": G.setDomain(s, id as never); break;
+    case "breakthrough":
+      if (confirm("Start this Breakthrough? Your current run restarts without graduating.")) G.startBreakthrough(s, id as never);
+      break;
+    case "abandon": G.abandonBreakthrough(s); break;
     case "autograd": s.autoGraduate = !s.autoGraduate; e.preventDefault(); break;
     case "labup": G.buyLab(s, id as never); break;
     case "neolab":
