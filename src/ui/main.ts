@@ -1,10 +1,10 @@
 import "./style.css";
-import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, HARDWARE, COOLING, PREFAB, SOLAR, DOMAINS, DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_TIERS, BUILDINGS, delightFor, WONDERS, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
+import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, HARDWARE, COOLING, PREFAB, SOLAR, DOMAINS, DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_TIERS, BUILDINGS, delightFor, WONDERS, WORLDS, STAR_UPGRADES, FINAL_MILESTONES, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
 import * as G from "../game/engine";
 import { fmt, fmtTime } from "../game/format";
 import { load, save, wipe } from "../game/save";
 
-type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research" | "datacenter" | "domains" | "breakthroughs" | "town" | "friends";
+type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research" | "datacenter" | "domains" | "breakthroughs" | "town" | "friends" | "academy";
 let tab: Tab = (new URLSearchParams(location.search).get("tab") as Tab) || "lab";
 let buyMax = false;
 let awayNote: string | null = null;
@@ -67,7 +67,7 @@ function retrainBar(): string {
 function tabs(): string {
   const t = (id: Tab, label: string, show = true) =>
     show ? `<button class="tab ${tab === id ? "on" : ""}" data-action="tab" data-id="${id}">${label}</button>` : "";
-  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}${t("datacenter", "Datacenter", G.datacenterUnlocked(s))}${t("domains", "Domains", G.domainsUnlocked(s))}${t("breakthroughs", "Breakthroughs", G.breakthroughsUnlocked(s))}${t("town", "Town", G.releaseUnlocked(s))}${t("friends", "Friends", G.friendlyLabsUnlocked(s))}</nav>`;
+  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}${t("datacenter", "Datacenter", G.datacenterUnlocked(s))}${t("domains", "Domains", G.domainsUnlocked(s))}${t("breakthroughs", "Breakthroughs", G.breakthroughsUnlocked(s))}${t("town", "Town", G.releaseUnlocked(s))}${t("friends", "Friends", G.friendlyLabsUnlocked(s))}${t("academy", "Academy", G.academyUnlocked(s))}</nav>`;
 }
 
 function nextRackGain(): string {
@@ -324,6 +324,41 @@ function friends(): string {
   return head + reqs + wonders;
 }
 
+let selectedWorld: string | null = null;
+function academy(): string {
+  const lines = WORLDS.flatMap((w) => w.links.filter((l) => l > w.id).map((l) => {
+    const o = WORLDS.find((x) => x.id === l)!;
+    const lit = G.worldDone(s, w.id) && G.worldDone(s, o.id);
+    return `<line x1="${w.x}" y1="${w.y}" x2="${o.x}" y2="${o.y}" class="${lit ? "lit" : ""}"/>`;
+  })).join("");
+  const stars = WORLDS.map((w) => {
+    const cls = G.worldDone(s, w.id) ? "done" : s.world === w.id ? "here" : G.worldOpen(s, w.id) ? "open" : "dim";
+    return `<g data-action="world" data-id="${w.id}"><circle cx="${w.x}" cy="${w.y}" r="${w.id === "lullaby" ? 4 : 3}" class="${cls}${selectedWorld === w.id ? " sel" : ""}"/><text x="${w.x}" y="${w.y + 7}">${w.name.replace("The ", "")}</text></g>`;
+  }).join("");
+  const map = `<svg class="starmap" viewBox="-2 0 108 74">${lines}${stars}</svg>`;
+  const head = `<div class="tokens center"><b>${fmt(Math.floor(s.starlight))}</b> Starlight · ${s.worldsDone.length}/${WORLDS.length} worlds</div>
+    <div class="small center">Tap a star. Founding a campus starts over like a Release Day (without Delight) under that world's rule; reach its goal in one run to finish it. Finished worlds give a bonus, doubled when linked to another finished world, and each sends 1 Starlight a day.</div>`;
+  let detail = "";
+  const sel = WORLDS.find((w) => w.id === (selectedWorld ?? s.world ?? "lowgravity"))!;
+  const done = G.worldDone(s, sel.id);
+  const here = s.world === sel.id;
+  const pct = Math.min(100, 100 * Math.log10(Math.max(1, s.earnedThisRun)) / Math.log10(sel.goal));
+  detail = `<div class="row ${here ? "keep" : done ? "owned" : ""}"><div class="info">
+    <div class="title">✨ ${sel.name} ${done ? `<span class="count">Finished ×${G.worldPower(s, sel.id)}</span>` : ""}</div>
+    <div class="small">Rule: ${sel.rule}. Goal: ${fmt(sel.goal)} Tokens in one run. Reward: ${sel.starlight} Starlight.</div>
+    <div class="small flavor">Bonus once finished: ${sel.bonus}</div>
+    ${here ? `<div class="bar"><div style="width:${pct.toFixed(1)}%"></div></div>` : ""}</div>
+    ${here ? `<button class="buy" data-action="leaveworld">Leave</button>`
+      : done ? "" : `<button class="buy wis" data-action="visit" data-id="${sel.id}" ${G.canVisit(s, sel.id) ? "" : "disabled"}>Found a campus</button>`}
+    </div>`;
+  const shop = STAR_UPGRADES.map((u) => `
+    <div class="row"><div class="info"><div class="title">${u.name} <span class="count">Lv ${G.starLevel(s, u.id)}</span></div><div class="small">${u.effect}</div></div>
+    <button class="buy neo" data-action="star" data-id="${u.id}" ${s.starlight >= G.starCost(s, u.id) ? "" : "disabled"}>${fmt(G.starCost(s, u.id))} ✨</button></div>`).join("");
+  const ending = s.worldsDone.length === WORLDS.length
+    ? `<div class="tokens center">🎨 ${FINAL_MILESTONES[0]}<br>🌙 ${FINAL_MILESTONES[1]}</div>` : "";
+  return head + map + detail + ending + shop;
+}
+
 function wisdom(): string {
   const head = `<div class="tokens center"><b>${fmt(s.wisdom)}</b> Wisdom to spend</div>`;
   const toggle = G.hasTree(s, "autograd")
@@ -395,12 +430,13 @@ function body(): string {
     case "breakthroughs": return breakthroughs();
     case "town": return town();
     case "friends": return friends();
+    case "academy": return academy();
   }
 }
 
 let last = "";
 function render() {
-  const banner = s.challenge ? `<div class="small center challenge">⚡ Breakthrough: ${G.breakthroughDef(s.challenge.id).name} ${BREAKTHROUGH_TIERS[s.challenge.tier]}</div>` : "";
+  const banner = s.world ? `<div class="small center challenge">✨ Visiting ${WORLDS.find((w) => w.id === s.world)!.name}</div>` : s.challenge ? `<div class="small center challenge">⚡ Breakthrough: ${G.breakthroughDef(s.challenge.id).name} ${BREAKTHROUGH_TIERS[s.challenge.tier]}</div>` : "";
   const html = header() + tabs() + banner + `<main>${body()}</main>` +
     `<footer class="small"><button class="link" data-action="reset">Wipe save</button></footer>` + modal();
   if (html !== last) {
@@ -438,6 +474,12 @@ app.addEventListener("pointerdown", (e) => {
     case "abandon": G.abandonBreakthrough(s); break;
     case "building": G.buyBuilding(s, id as never); break;
     case "contribute": G.contributeToWonder(s); break;
+    case "world": selectedWorld = id; break;
+    case "visit":
+      if (confirm("Found a campus here? Neolabs, Inspiration and Neolab upgrades reset, like a Release Day without Delight. The world's rule lasts until one run reaches its goal.")) G.visitWorld(s, id as never);
+      break;
+    case "leaveworld": G.leaveWorld(s); break;
+    case "star": G.buyStar(s, id as never); break;
     case "autofound": s.autoFound = !s.autoFound; e.preventDefault(); break;
     case "autorelease": s.autoRelease = !s.autoRelease; e.preventDefault(); break;
     case "donate": G.donateModel(s); break;

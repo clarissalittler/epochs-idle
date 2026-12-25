@@ -301,6 +301,43 @@ export const WONDERS: WonderDef[] = [
   { id: "moon", icon: "🌙", name: "The Moon Lullaby", goodwill: 150, kw: 4000, models: 20, effect: "Opens the Constellation Academy", flavor: "Sung softly, so the moon can sleep" },
 ];
 
+// ---------- Constellation Academy (fourth layer, opened by the Moon Lullaby) ----------
+
+export type WorldId =
+  | "lowgravity" | "foggy" | "twinsuns" | "longnight" | "ocean" | "crystal"
+  | "windy" | "tinymoon" | "meadow" | "aurora" | "comet" | "lullaby";
+export interface WorldDef {
+  id: WorldId; name: string; x: number; y: number; links: WorldId[];
+  rule: string; bonus: string; goal: number; starlight: number;
+  /** Token output is raised to this power during the visit (the world's thin air). */
+  dilation: number;
+}
+/** The star map. Positions are on a 100 × 70 grid; links are both ways. */
+export const WORLDS: WorldDef[] = [
+  { id: "lowgravity", name: "Low Gravity", x: 12, y: 35, links: ["foggy", "twinsuns"], dilation: 0.95, rule: "Token output ^0.95. Tiers 5 and up ×10, tiers 1 to 4 ÷10", bonus: "Tiers 5 and up ×3", goal: 1e120, starlight: 1 },
+  { id: "foggy", name: "Foggy Hollow", x: 28, y: 15, links: ["lowgravity", "longnight", "ocean"], dilation: 0.93, rule: "Token output ^0.93. No offline progress, Ideas ×2", bonus: "Ideas ×2", goal: 1e130, starlight: 1 },
+  { id: "twinsuns", name: "Twin Suns", x: 28, y: 55, links: ["lowgravity", "crystal", "ocean"], dilation: 0.93, rule: "Token output ^0.93. Two models train at once: Tokens ×2, Wisdom ÷2", bonus: "Tokens ×2", goal: 1e130, starlight: 1 },
+  { id: "longnight", name: "Long Night", x: 45, y: 8, links: ["foggy", "windy"], dilation: 0.9, rule: "Token output ^0.9. Everything runs at half speed", bonus: "Research runs 25% faster", goal: 1e140, starlight: 2 },
+  { id: "ocean", name: "Ocean World", x: 45, y: 35, links: ["foggy", "twinsuns", "windy", "tinymoon"], dilation: 0.9, rule: "Token output ^0.9. Racks do nothing, Album bonus ×3", bonus: "Album bonus ×1.5", goal: 1e150, starlight: 2 },
+  { id: "crystal", name: "Crystal Caves", x: 45, y: 62, links: ["twinsuns", "tinymoon"], dilation: 0.9, rule: "Token output ^0.9. Generators cost twice as much", bonus: "Generators 20% cheaper", goal: 1e150, starlight: 2 },
+  { id: "windy", name: "Windy Peaks", x: 62, y: 18, links: ["longnight", "ocean", "meadow"], dilation: 0.87, rule: "Token output ^0.87. No Tricks, Learning Rate levels twice as strong", bonus: "Learning Rate levels +0.01 stronger", goal: 1e170, starlight: 3 },
+  { id: "tinymoon", name: "Tiny Moon", x: 62, y: 50, links: ["ocean", "crystal", "aurora"], dilation: 0.9, rule: "Token output ^0.9. Only the first 6 tiers", bonus: "Tiers 1 to 6 ×2", goal: 1e140, starlight: 3 },
+  { id: "meadow", name: "Star Meadow", x: 78, y: 12, links: ["windy", "comet"], dilation: 0.85, rule: "Token output ^0.85. Kilowatts can't be spent; Tokens ×100", bonus: "Solar Garden makes 50% more", goal: 1e200, starlight: 4 },
+  { id: "aurora", name: "Aurora Shore", x: 78, y: 55, links: ["tinymoon", "comet"], dilation: 0.85, rule: "Token output ^0.85. Ideas ÷100", bonus: "Wisdom ×3", goal: 1e190, starlight: 4 },
+  { id: "comet", name: "Comet's Rest", x: 86, y: 30, links: ["meadow", "aurora", "lullaby"], dilation: 0.82, rule: "Token output ^0.82. Racks count for half", bonus: "Each Rack adds +0.25 more", goal: 1e230, starlight: 5 },
+  { id: "lullaby", name: "The Lullaby Star", x: 97, y: 46, links: ["comet"], dilation: 0.8, rule: "Token output ^0.8. All of Low Gravity, Foggy Hollow and Long Night at once", bonus: "Every other world's bonus is linked", goal: 1e280, starlight: 10 },
+];
+/** A finished world's bonus counts double when a world it links to is finished too. */
+export type StarUpgradeId = "brighter" | "charts" | "comets";
+export const STAR_UPGRADES: { id: StarUpgradeId; name: string; cost: number; costGrowth: number; effect: string }[] = [
+  { id: "brighter", name: "Brighter Stars", cost: 1, costGrowth: 2, effect: "Token output ×10 per level" },
+  { id: "charts", name: "Star Charts", cost: 2, costGrowth: 2, effect: "Delight +25% per level" },
+  { id: "comets", name: "Comet Mail", cost: 3, costGrowth: 3, effect: "Friendly Lab requests pay +1 Goodwill per level" },
+];
+/** Each finished world sends this much Starlight per real day, so a hard world always gives way in time. */
+export const STARLIGHT_PER_WORLD_PER_DAY = 1;
+export const FINAL_MILESTONES = ["Paints a color nobody has seen before", "Writes a lullaby for the moon"];
+
 export const OFFLINE = { baseEfficiency: 0.5, baseCapHours: 8, nightCapHours: 24 };
 export const WARM_START = { seconds: 30, speed: 3 };
 export const TAP_TOKENS = 1;

@@ -56,3 +56,13 @@ nav { flex-wrap: wrap; }
 .challenge { background: var(--accent2); color: #fff; border-radius: 8px; padding: 4px; margin: 4px 0; }
 .town { font-size: 28px; text-align: center; line-height: 1.5; background: #fff6dd; border-radius: 12px; padding: 10px; margin: 8px 0; }
 .col { display: flex; flex-direction: column; gap: 6px; }
+.starmap { width: 100%; background: #1d1a3a; border-radius: 12px; margin: 8px 0; }
+.starmap line { stroke: #4a4570; stroke-width: 0.6; }
+.starmap line.lit { stroke: #ffd86b; stroke-width: 1; }
+.starmap circle { stroke: #fff; stroke-width: 0.3; cursor: pointer; }
+.starmap circle.dim { fill: #3a3560; }
+.starmap circle.open { fill: #9ec5ff; }
+.starmap circle.here { fill: #ff9ecf; }
+.starmap circle.done { fill: #ffd86b; }
+.starmap circle.sel { stroke: #ff9ecf; stroke-width: 1; }
+.starmap text { fill: #cfc8f5; font-size: 2.6px; text-anchor: middle; pointer-events: none; }

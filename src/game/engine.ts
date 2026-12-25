@@ -6,8 +6,8 @@ import {
   MODEL_NAMES, IDEAS_EXPONENT, NEOLAB_AT, NEOLAB_STEP, inspirationFor, LAB_UPGRADES, LAB_NAMES,
   RESEARCH, RESEARCH_UNLOCK_LABS, RESEARCH_BASE_SLOTS, SOLAR, HARDWARE, COOLING, PREFAB,
   DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_UNLOCK_LABS,
-  RELEASE, delightFor, NUMBER_CEILING, AUTO_FOUND_AT, AUTO_RELEASE_AT, BUILDINGS, REQUESTS, FRIENDLY_LABS, WONDERS, DOMAINS,
-  type DomainId, type BreakthroughId, type BuildingId, type RequestKind, type WonderId,
+  RELEASE, delightFor, NUMBER_CEILING, AUTO_FOUND_AT, AUTO_RELEASE_AT, BUILDINGS, REQUESTS, FRIENDLY_LABS, WONDERS, DOMAINS, WORLDS, STAR_UPGRADES, STARLIGHT_PER_WORLD_PER_DAY,
+  type DomainId, type BreakthroughId, type BuildingId, type RequestKind, type WonderId, type WorldId, type StarUpgradeId,
   type TrickId, type TraitId, type WisdomId, type LabId, type ResearchId,
 } from "./config";
 
@@ -87,6 +87,11 @@ export interface GameState {
   requestWeek: number;
   wonderParts: Partial<Record<WonderId, { goodwill: number; kw: number; models: number }>>;
   wonders: WonderId[]; // finished
+  // Constellation Academy (forever)
+  world: WorldId | null; // the world being visited
+  worldsDone: WorldId[];
+  starlight: number;
+  starLevels: Partial<Record<StarUpgradeId, number>>;
   lastSeen: number; // ms timestamp, set by the caller
   totalSeconds: number;
 }
@@ -105,13 +110,28 @@ export function newGame(now = 0): GameState {
     domain: null, domains: {}, breakthroughs: {}, challenge: null, challengeNote: null,
     releases: 0, delight: 0, inspirationLifetime: 0, delightEarned: 0, town: {}, autoFound: false, autoRelease: false,
     clock: 0, bestEver: 0, goodwill: 0, requests: [], requestDay: -1, requestWeek: -1, wonderParts: {}, wonders: [],
+    world: null, worldsDone: [], starlight: 0, starLevels: {},
     lastSeen: now, totalSeconds: 0,
   };
 }
 
 // ---------- ownership helpers ----------
 
-const has = (s: GameState, id: TrickId) => s.tricks.includes(id) && !inChallenge(s, "nocoffee");
+const has = (s: GameState, id: TrickId) => s.tricks.includes(id) && !tricksOff(s);
+const tricksOff = (s: GameState) => inChallenge(s, "nocoffee") || onWorld(s, "windy");
+/** Visiting a world (the Lullaby Star carries the rules of Low Gravity, Foggy Hollow and Long Night too). */
+export const onWorld = (s: GameState, id: WorldId) =>
+  s.world === id || (s.world === "lullaby" && (id === "lowgravity" || id === "foggy" || id === "longnight"));
+export const worldDone = (s: GameState, id: WorldId) => s.worldsDone.includes(id);
+/** A finished world's bonus power: 0 if not finished, 1, or 2 when linked to another finished world. */
+export function worldPower(s: GameState, id: WorldId): number {
+  if (!worldDone(s, id)) return 0;
+  if (worldDone(s, "lullaby")) return 2;
+  return WORLDS.find((w) => w.id === id)!.links.some((l) => worldDone(s, l)) ? 2 : 1;
+}
+export const starLevel = (s: GameState, id: StarUpgradeId) => s.starLevels[id] ?? 0;
+/** A Breakthrough pauses Auto-Graduate and town automation (a world visit lasts through resets, so it doesn't). */
+export const inSpecialRun = (s: GameState) => s.challenge !== null;
 export const building = (s: GameState, id: BuildingId) => s.town[id] ?? 0;
 /** Neolabs founded, counting every one before a Release Day as "many" for unlocks. */
 const labsEver = (s: GameState) => (s.releases > 0 ? Infinity : s.labsFounded);
@@ -153,7 +173,7 @@ export function albumMultiplier(s: GameState): number {
   const boost = (hasTree(s, "album") ? 1.5 : 1) * (1 + 0.25 * treeLevel(s, "memories"));
   if (inChallenge(s, "lonely")) return 1;
   return 1 + sum * ALBUM_BONUS_PER_CAPABILITY * boost * (1 + 0.1 * domainPower(s, "storytelling")) *
-    (1 + 0.5 * cleared(s, "lonely"));
+    (1 + 0.5 * cleared(s, "lonely")) * (onWorld(s, "ocean") ? 3 : 1) * Math.pow(1.5, worldPower(s, "ocean"));
 }
 
 /**
@@ -161,9 +181,10 @@ export function albumMultiplier(s: GameState): number {
  * Racks grow with the log of Tokens; compounding (per ^ racks) made runs blow up.
  */
 export function rackMultiplier(s: GameState): number {
-  if (inChallenge(s, "unplugged")) return 1;
-  const per = (hasTree(s, "lasting") ? RACKS.lastingAdd : RACKS.addPerRack) + 0.25 * cleared(s, "unplugged");
-  const racks = s.racks * (s.overclockLeft > 0 ? COOLING.rackFactor : 1);
+  if (inChallenge(s, "unplugged") || onWorld(s, "ocean")) return 1;
+  const per = (hasTree(s, "lasting") ? RACKS.lastingAdd : RACKS.addPerRack) + 0.25 * cleared(s, "unplugged") +
+    0.25 * worldPower(s, "comet");
+  const racks = s.racks * (s.overclockLeft > 0 ? COOLING.rackFactor : 1) * (onWorld(s, "comet") ? 0.5 : 1);
   return Math.pow(1 + per * racks, rackPower(s)) * (has(s, "distill") ? 1 + 0.01 * s.lrLevel : 1);
 }
 
@@ -171,17 +192,22 @@ export const rackPower = (s: GameState) => HARDWARE[s.hardware]?.power ?? RACKS.
 
 export const lrPerLevel = (s: GameState) => {
   const music = domainPower(s, "music");
-  return (hasLab(s, "openoffice") ? LEARNING_RATE.openOfficeSpeed : LEARNING_RATE.speedPerLevel) + 0.04 * music / (music + 20);
+  const base = (hasLab(s, "openoffice") ? LEARNING_RATE.openOfficeSpeed : LEARNING_RATE.speedPerLevel) +
+    0.04 * music / (music + 20) + 0.01 * worldPower(s, "windy");
+  return onWorld(s, "windy") ? 1 + 2 * (base - 1) : base;
 };
 
-export const speed = (s: GameState) =>
+export const speed = (s: GameState) => (onWorld(s, "longnight") ? 0.5 : 1) * baseSpeed(s);
+const baseSpeed = (s: GameState) =>
   Math.pow(lrPerLevel(s), s.lrLevel) *
   (hasTree(s, "warm") && s.runSeconds < WARM_START.seconds ? WARM_START.speed : 1);
 
 /** Boosts that apply to Token output only (applying them per tier would compound through the cascade). */
 export const globalMultiplier = (s: GameState) =>
   rackMultiplier(s) * albumMultiplier(s) *
-  (1 + treeLevel(s, "roots")) * Math.pow(3, labLevel(s, "alumni")) * (inChallenge(s, "overthinker") ? 1e-3 : 1);
+  (1 + treeLevel(s, "roots")) * Math.pow(3, labLevel(s, "alumni")) * (inChallenge(s, "overthinker") ? 1e-3 : 1) *
+  (onWorld(s, "twinsuns") ? 2 : 1) * Math.pow(2, worldPower(s, "twinsuns")) * (onWorld(s, "meadow") ? 100 : 1) *
+  Math.pow(10, starLevel(s, "brighter"));
 
 export const milestoneEvery = (s: GameState) =>
   hasResearch(s, "maestro") ? (has(s, "bigbatch") ? 12 : 15) : has(s, "bigbatch") ? 20 : MILESTONE_EVERY;
@@ -206,6 +232,9 @@ export function tierMultiplier(s: GameState, i: number): number {
   if (i >= 4) m *= 1 + traitStrength(s, "dreamy");
   if (hasResearch(s, "experts")) m *= 1 + 0.5 * tiersUnlocked(s);
   if (i >= 4) m *= 1 + 0.1 * domainPower(s, "astronomy");
+  if (onWorld(s, "lowgravity")) m *= i >= 4 ? 10 : 0.1;
+  if (i >= 4) m *= Math.pow(3, worldPower(s, "lowgravity"));
+  if (i < 6) m *= Math.pow(2, worldPower(s, "tinymoon"));
   if (i < 4) m *= Math.pow(2, cleared(s, "tiny"));
   if (i === 0) m *= globalMultiplier(s);
   return m;
@@ -215,12 +244,15 @@ export function tierMultiplier(s: GameState, i: number): number {
 export function tierOutput(s: GameState, i: number): number {
   let out = s.tiers[i].amount * TIERS[i].rate * tierMultiplier(s, i) * speed(s);
   if (i === 0 && has(s, "synthetic")) out *= Math.max(1, Math.log10(Math.max(1, s.tokens)));
+  // Cap before the power so a huge (or overflowing) raw rate can't skip a world's exponent.
+  out = Math.min(out, NUMBER_CEILING);
   if (i === 0 && out > 1) out = Math.pow(out, scalingPower(s));
-  return out;
+  return Math.min(out, NUMBER_CEILING);
 }
 
 /** Scaling Laws: Token output is raised to this power. */
-export const scalingPower = (s: GameState) => 1 + 0.05 * labLevel(s, "scaling");
+export const scalingPower = (s: GameState) =>
+  (1 + 0.05 * labLevel(s, "scaling")) * (s.world ? WORLDS.find((w) => w.id === s.world)!.dilation : 1);
 
 export const endowmentWisdom = (s: GameState) => {
   const l = labLevel(s, "endowment");
@@ -234,7 +266,8 @@ export const tokensPerSecond = (s: GameState) => tierOutput(s, 0);
 export const ideasMultiplier = (s: GameState) =>
   (hasTree(s, "quickstudy") ? 1.5 : 1) * Math.pow(1.25, treeLevel(s, "curiousminds")) *
   Math.pow(1.5, labLevel(s, "ideafactory")) * (1 + 0.1 * domainPower(s, "gardening")) *
-  Math.pow(2, cleared(s, "overthinker")) * (inChallenge(s, "overthinker") ? 10 : 1);
+  Math.pow(2, cleared(s, "overthinker")) * (inChallenge(s, "overthinker") ? 10 : 1) *
+  (onWorld(s, "foggy") ? 2 : 1) * Math.pow(2, worldPower(s, "foggy")) * (onWorld(s, "aurora") ? 0.01 : 1);
 
 const giftIdeas = (s: GameState) => (hasTree(s, "gifts") ? 10 : 0);
 export const ideasExponent = (s: GameState) =>
@@ -258,7 +291,9 @@ function growth(s: GameState, i: number): number {
   const g = TIERS[i].costGrowth;
   return 1 + (g - 1) * Math.max(0.5, 1 - 0.02 * traitStrength(s, "thrifty"));
 }
-export const tierCost = (s: GameState, i: number) => TIERS[i].baseCost * Math.pow(growth(s, i), s.tiers[i].bought);
+export const tierCost = (s: GameState, i: number) =>
+  TIERS[i].baseCost * Math.pow(growth(s, i), s.tiers[i].bought) * (onWorld(s, "crystal") ? 2 : 1) *
+  Math.pow(0.8, worldPower(s, "crystal"));
 export const lrCost = (s: GameState) =>
   Math.ceil(LEARNING_RATE.baseCost * Math.pow(LEARNING_RATE.costGrowth, s.lrLevel) *
   Math.max(0.2, 1 - 0.2 * traitStrength(s, "studious")));
@@ -280,6 +315,7 @@ export function labCost(s: GameState, id: LabId): number {
 
 export function tierUnlocked(s: GameState, i: number): boolean {
   if (i >= 4 && inChallenge(s, "tiny")) return false;
+  if (i >= 6 && onWorld(s, "tinymoon")) return false;
   const wonder = TIERS[i].wonder;
   if (wonder && !hasWonder(s, wonder)) return false;
   const gate = TIERS[i].research;
@@ -290,7 +326,8 @@ export const tricksUnlocked = (s: GameState) => s.earnedThisRun >= TRICKS_UNLOCK
 export const racksUnlocked = (s: GameState) => s.earnedThisRun >= RACKS.unlockAt || s.racks > 0;
 export const canRetrain = (s: GameState) => s.earnedThisRun >= RETRAIN_AT;
 export const wisdomGain = (s: GameState) =>
-  wisdomFor(s.earnedThisRun) * Math.pow(2, labLevel(s, "founders")) * (hasResearch(s, "wisdomwell") ? 10 : 1) *
+  wisdomFor(s.earnedThisRun) * (onWorld(s, "twinsuns") ? 0.5 : 1) * Math.pow(3, worldPower(s, "aurora")) *
+  Math.pow(2, labLevel(s, "founders")) * (hasResearch(s, "wisdomwell") ? 10 : 1) *
   (1 + cleared(s, "speedrun")) * (1 + 0.25 * building(s, "postoffice"));
 export const neolabTarget = (s: GameState) => NEOLAB_AT * Math.pow(NEOLAB_STEP, s.labsFounded);
 export const canFoundNeolab = (s: GameState) => Math.max(s.bestRun, s.earnedThisRun) >= neolabTarget(s);
@@ -341,7 +378,7 @@ export function buyTierMax(s: GameState, i: number, budget = s.tokens): number {
 
 export function buyTrick(s: GameState, id: TrickId): boolean {
   const def = TRICKS.find((t) => t.id === id)!;
-  if (s.tricks.includes(id) || inChallenge(s, "nocoffee") || !tricksUnlocked(s) || !spendIdeas(s, def.cost)) return false;
+  if (s.tricks.includes(id) || tricksOff(s) || !tricksUnlocked(s) || !spendIdeas(s, def.cost)) return false;
   s.tricks.push(id);
   return true;
 }
@@ -498,7 +535,9 @@ export const releaseLabsNeeded = (s: GameState) => Math.min(RELEASE.maxLabs, REL
 export const canRelease = (s: GameState) => s.labsFounded >= releaseLabsNeeded(s);
 export const releaseUnlocked = (s: GameState) => canRelease(s) || s.releases > 0;
 export const delightGain = (s: GameState) =>
-  canRelease(s) ? Math.max(0, delightFor(s.inspirationLifetime) - s.delightEarned) : 0;
+  canRelease(s)
+    ? Math.max(0, Math.floor(delightFor(s.inspirationLifetime) * (1 + 0.25 * starLevel(s, "charts"))) - s.delightEarned)
+    : 0;
 export const buildingCost = (s: GameState, id: BuildingId) =>
   BUILDINGS.find((b) => b.id === id)!.cost * Math.pow(2, building(s, id));
 export function buyBuilding(s: GameState, id: BuildingId): boolean {
@@ -517,12 +556,16 @@ export function releaseDay(s: GameState, rng: () => number = Math.random): numbe
   s.delight += gain;
   s.delightEarned += gain;
   s.releases++;
+  resetForRelease(s, rng);
+  return gain;
+}
+
+function resetForRelease(s: GameState, rng: () => number) {
   s.labsFounded = 0;
   s.inspiration = 0;
   s.lab = [];
   s.labLevels = {};
   resetLab(s, [], hasResearch(s, "blueprints") ? [...s.tree] : [], rng);
-  return gain;
 }
 
 // ---------- Domains ----------
@@ -613,13 +656,13 @@ export function setTeacher2(s: GameState, index: number | null) {
 
 export const datacenterUnlocked = (s: GameState) => hasResearch(s, "batteries");
 export const kwPerSecond = (s: GameState) =>
-  datacenterUnlocked(s) ? (SOLAR.kwPerLevelPerHour * s.solar) / 3600 : 0;
+  datacenterUnlocked(s) ? (SOLAR.kwPerLevelPerHour * s.solar * Math.pow(1.5, worldPower(s, "meadow"))) / 3600 : 0;
 export const solarCost = (s: GameState) => SOLAR.baseCost * Math.pow(SOLAR.costGrowth, s.solar - 1);
 export const nextHardware = (s: GameState) => HARDWARE[s.hardware + 1];
 export const prefabCost = (s: GameState) => PREFAB.baseCost * Math.pow(PREFAB.costGrowth, s.prefab);
 
 function spendKw(s: GameState, cost: number): boolean {
-  if (!datacenterUnlocked(s) || s.kilowatts < cost) return false;
+  if (!datacenterUnlocked(s) || onWorld(s, "meadow") || s.kilowatts < cost) return false;
   s.kilowatts -= cost;
   return true;
 }
@@ -687,7 +730,7 @@ export function makeRequest(s: GameState, seed: number, weekly: boolean): Reques
   const kind = kinds[Math.floor(rng() * kinds.length)];
   const lab = FRIENDLY_LABS[Math.floor(rng() * FRIENDLY_LABS.length)];
   const scale = weekly ? REQUESTS.weeklyScale : 1;
-  const r: Request = { kind, lab, target: 0, progress: 0, reward: weekly ? REQUESTS.weeklyReward : REQUESTS.dailyReward, weekly, done: false };
+  const r: Request = { kind, lab, target: 0, progress: 0, reward: (weekly ? REQUESTS.weeklyReward : REQUESTS.dailyReward) + starLevel(s, "comets"), weekly, done: false };
   if (kind === "run") {
     const orders = Math.ceil(Math.log10(Math.max(s.bestEver, 1e12))) + 1 + Math.floor(rng() * 3) + (weekly ? 5 : 0);
     r.target = Math.pow(10, Math.min(orders, 290));
@@ -714,6 +757,7 @@ function bumpRequest(s: GameState, r: Request, progress: number) {
 /** Real-time clock: posts fresh daily requests each day and a weekly one each week. */
 export function tickClock(s: GameState, seconds: number) {
   s.clock += seconds;
+  s.starlight += (s.worldsDone.length * STARLIGHT_PER_WORLD_PER_DAY * seconds) / 86400;
   if (!friendlyLabsUnlocked(s)) return;
   const day = Math.floor(s.clock / 86400);
   const week = Math.floor(day / 7);
@@ -776,6 +820,50 @@ export function donateModel(s: GameState): boolean {
   return true;
 }
 
+// ---------- Constellation Academy ----------
+
+export const academyUnlocked = (s: GameState) => hasWonder(s, "moon");
+export const worldDef = (id: WorldId) => WORLDS.find((w) => w.id === id)!;
+/** Low Gravity is open from the start; any other world opens once a world it links to is finished. */
+export const worldOpen = (s: GameState, id: WorldId) =>
+  !worldDone(s, id) && (id === "lowgravity" || worldDef(id).links.some((l) => worldDone(s, l)));
+export const canVisit = (s: GameState, id: WorldId) =>
+  academyUnlocked(s) && worldOpen(s, id) && !s.world && !inSpecialRun(s) && !s.traitChoices;
+/**
+ * Found a campus on a world: start from scratch like a Release Day (Neolabs, Inspiration and Neolab
+ * upgrades reset, no Delight) and play under the world's rule until one run reaches its goal.
+ * The visit lasts through retraining, Neolabs and Release Days.
+ */
+export function visitWorld(s: GameState, id: WorldId, rng: () => number = Math.random): boolean {
+  if (!canVisit(s, id)) return false;
+  const trait = s.model.trait;
+  resetForRelease(s, rng);
+  if (s.traitChoices) chooseTrait(s, trait && s.traitChoices.includes(trait) ? trait : s.traitChoices[0]);
+  s.world = id;
+  return true;
+}
+/** Leave a world without finishing it. Progress carries on; only the rule lifts. */
+export function leaveWorld(s: GameState) {
+  s.world = null;
+}
+function checkWorld(s: GameState) {
+  if (!s.world || s.earnedThisRun < worldDef(s.world).goal) return;
+  s.worldsDone.push(s.world);
+  s.starlight += worldDef(s.world).starlight;
+  s.world = null;
+}
+export const starCost = (s: GameState, id: StarUpgradeId) => {
+  const def = STAR_UPGRADES.find((u) => u.id === id)!;
+  return def.cost * Math.pow(def.costGrowth, starLevel(s, id));
+};
+export function buyStar(s: GameState, id: StarUpgradeId): boolean {
+  const cost = starCost(s, id);
+  if (s.starlight < cost) return false;
+  s.starlight -= cost;
+  s.starLevels[id] = starLevel(s, id) + 1;
+  return true;
+}
+
 // ---------- research ----------
 
 export const researchUnlocked = (s: GameState) =>
@@ -807,7 +895,7 @@ export function startResearch(s: GameState, id: ResearchId): boolean {
 /** Advance running projects by real seconds. Returns the projects that finished. */
 export function tickResearch(s: GameState, seconds: number): ResearchId[] {
   const finished: ResearchId[] = [];
-  const pace = hasWonder(s, "garden") ? 2 : 1;
+  const pace = (hasWonder(s, "garden") ? 2 : 1) * Math.pow(1.25, worldPower(s, "longnight"));
   for (const p of s.projects) {
     p.left -= seconds * pace;
     if (p.left <= 0) finished.push(p.id);
@@ -827,7 +915,7 @@ export const selfPlayRate = (s: GameState) =>
 
 /** Auto-Graduate fires when a retrain would at least double this lab's Wisdom. */
 export const autoGraduateReady = (s: GameState) =>
-  hasTree(s, "autograd") && s.autoGraduate && canRetrain(s) && !s.traitChoices && !s.challenge &&
+  hasTree(s, "autograd") && s.autoGraduate && canRetrain(s) && !s.traitChoices && !inSpecialRun(s) &&
   wisdomGain(s) >= Math.max(1, s.wisdomEarned);
 
 function runAutomation(s: GameState) {
@@ -851,8 +939,9 @@ export const autoReleaseUnlocked = (s: GameState) => s.releases >= AUTO_RELEASE_
 function runTownAutomation(s: GameState, rng: () => number): boolean {
   const trait = s.model.trait;
   let acted = false;
-  if (s.autoRelease && autoReleaseUnlocked(s) && !s.challenge && delightGain(s) >= 1) acted = releaseDay(s, rng) > 0;
-  else if (s.autoFound && autoFoundUnlocked(s) && !s.challenge && canFoundNeolab(s) && inspirationGain(s) >= 1) acted = foundNeolab(s, rng) > 0;
+  if (inSpecialRun(s)) return false;
+  if (s.autoRelease && autoReleaseUnlocked(s) && delightGain(s) >= 1) acted = releaseDay(s, rng) > 0;
+  else if (s.autoFound && autoFoundUnlocked(s) && canFoundNeolab(s) && inspirationGain(s) >= 1) acted = foundNeolab(s, rng) > 0;
   if (acted && s.traitChoices) chooseTrait(s, trait && s.traitChoices.includes(trait) ? trait : s.traitChoices[0]);
   return acted;
 }
@@ -886,6 +975,7 @@ export function step(s: GameState, dt: number, rng: () => number = Math.random, 
   s.wisdom += selfPlayRate(s) * dt;
   runAutomation(s);
   checkBreakthrough(s);
+  checkWorld(s);
   if (runTownAutomation(s, rng)) return true;
   if (autoGraduateReady(s)) {
     const trait = s.model.trait;
@@ -897,7 +987,8 @@ export function step(s: GameState, dt: number, rng: () => number = Math.random, 
   return false;
 }
 
-export const offlineEfficiency = (s: GameState) =>
+export const offlineEfficiency = (s: GameState) => (onWorld(s, "foggy") ? 0 : 1) * baseOffline(s);
+const baseOffline = (s: GameState) =>
   (has(s, "nap") ? 1 : OFFLINE.baseEfficiency) * (1 + traitStrength(s, "patient")) *
   (hasResearch(s, "overnight") ? 2 : 1) * (1 + 0.05 * domainPower(s, "cooking")) *
   (1 + building(s, "bakery"));

@@ -1,6 +1,6 @@
 // Balance simulator: a simple greedy bot plays the game and reports run and lab lengths.
 // Usage: npm run sim -- [hours=12] [verbose]
-import { BUILDINGS, TRICKS, WISDOM_TREE, LAB_UPGRADES, RETRAIN_AT, NEOLAB_AT } from "../game/config";
+import { BUILDINGS, WORLDS, TRICKS, WISDOM_TREE, LAB_UPGRADES, RETRAIN_AT, NEOLAB_AT } from "../game/config";
 import {
   newGame, step, buyTierMax, buyTrick, buyLearningRate, buyRack, rackCost, lrCost, ideas,
   tierUnlocked, racksUnlocked, canRetrain, wisdomGain, retrain, buyWisdom, canBuyWisdom, wisdomCost,
@@ -10,6 +10,7 @@ import {
   domainsUnlocked, setDomain, domainLevel,
   canRelease, delightGain, releaseDay, buyBuilding, buildingCost,
   contributeToWonder, donateModel, currentWonder, neolabTarget, building,
+  academyUnlocked, worldOpen, visitWorld, buyStar,
 } from "../game/engine";
 
 const hours = Number(process.argv[2] ?? 12);
@@ -44,6 +45,11 @@ function startProjects(s: GameState) {
 const dcLog: string[] = [];
 const releaseRows: string[] = [];
 const wonderLog: string[] = [];
+const worldLog: string[] = [];
+let worldsSeen = 0;
+// ACADEMY_AT=<hours> hands the bot every Wonder at that time, to test the Constellation Academy
+// without simulating the months it takes to build them.
+const ACADEMY_AT = Number(process.env.ACADEMY_AT ?? Infinity);
 // Study each Domain up to Mastery in this order.
 const DOMAIN_ORDER = ["astronomy", "gardening", "tinkering", "storytelling", "music", "cooking"] as const;
 function pickDomain(s: GameState) {
@@ -160,6 +166,18 @@ while (s.totalSeconds < hours * 3600) {
     const w = currentWonder(s);
     contributeToWonder(s);
     while (donateModel(s));
+    if (s.totalSeconds >= ACADEMY_AT * 3600 && !academyUnlocked(s)) s.wonders = ["goodideas", "garden", "library", "moon"];
+    if (academyUnlocked(s)) {
+      if (s.worldsDone.length > worldsSeen) {
+        worldsSeen = s.worldsDone.length;
+        worldLog.push(`| ${WORLDS.find((w) => w.id === s.worldsDone[worldsSeen - 1])!.name} | finished | ${(s.totalSeconds / 3600).toFixed(1)} |`);
+      }
+      if (!s.world) {
+        const next = WORLDS.filter((w) => worldOpen(s, w.id)).sort((a, b) => a.goal - b.goal)[0];
+        if (next && visitWorld(s, next.id, rng)) worldLog.push(`| ${next.name} | visit | ${(s.totalSeconds / 3600).toFixed(1)} |`);
+      }
+      while (buyStar(s, "brighter") || buyStar(s, "charts") || buyStar(s, "comets"));
+    }
     if (w && !currentWonder(s)?.id.includes(w.id) && s.wonders.includes(w.id)) wonderLog.push(`| ${w.name} | ${(s.totalSeconds / 3600).toFixed(1)} |`);
   }
   // Manual retraining (until Auto-Graduate is bought): when Wisdom at least doubles and the
@@ -211,6 +229,11 @@ console.log("| Wonder | At (h) |");
 console.log("| --- | --- |");
 for (const r of wonderLog) console.log(r);
 console.log(`Goodwill unspent: ${s.goodwill}, wonder parts: ${JSON.stringify(s.wonderParts)}, kW ${s.kilowatts.toFixed(0)}, requests now: ${s.requests.map((r) => `${r.kind}${r.done ? " done" : ""}`).join(", ")}.`);
+console.log("\nConstellation Academy:\n");
+console.log("| World | Event | At (h) |");
+console.log("| --- | --- | --- |");
+for (const r of worldLog) console.log(r);
+console.log(`Worlds finished: ${s.worldsDone.join(", ") || "none"}; Starlight left ${s.starlight}; star levels ${JSON.stringify(s.starLevels)}.`);
 console.log(`\nDomain levels at the end: ${DOMAIN_ORDER.map((d) => `${d} ${domainLevel(s, d)}`).join(", ")}.`);
 console.log(`\nDatacenter at the end: Solar Garden Lv ${s.solar}, ${s.kilowatts.toFixed(1)} kW banked, Prefab Lv ${s.prefab}.`);
 console.log(`\nNow in lab ${s.labsFounded + 1}: ${runInLab} models, current run ${mins(s.runSeconds)} min, earned ${fmt(s.earnedThisRun)}. Auto-graduations: ${autoRuns}.`);

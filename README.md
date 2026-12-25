@@ -32,6 +32,12 @@ one that pay **Goodwill**. Goodwill, Kilowatts and donated Album models build fo
 **Wonders** (once the town has a Lighthouse), each changing the game for good. After
 5 and 10 Release Days the town can found Neolabs and hold Release Day on its own.
 
+The Moon Lullaby opens the **Constellation Academy**: a star map of 12 worlds, each with
+its own rule. Founding a campus starts over like a Release Day (without Delight) under
+that rule; one run reaching the world's goal finishes it, earns **Starlight** and opens
+its neighbours. Finished worlds give bonuses, doubled when linked to another finished
+world.
+
 Design doc: https://claude.ai/artifact/Y4raRuVURVG2wSHJDJHugG
 
 ## Play
@@ -64,4 +70,4 @@ install it as an app. It works offline after the first load.
 ## Not built yet
 
 Model postcards and the daily question from the design
-doc, and the Constellation Academy.
+doc, and the Hands Off and Research Sprint Breakthroughs.

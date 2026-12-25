@@ -630,3 +630,82 @@ describe("Town automation", () => {
     expect(s.delight).toBe(200);
   });
 });
+
+describe("Constellation Academy", () => {
+  const academy = () => {
+    const s = G.newGame(0);
+    s.wonders = ["goodideas", "garden", "library", "moon"];
+    return s;
+  };
+
+  it("opens with the Moon Lullaby, starting at Low Gravity", () => {
+    const s = G.newGame(0);
+    expect(G.canVisit(s, "lowgravity")).toBe(false);
+    const a = academy();
+    expect(G.canVisit(a, "lowgravity")).toBe(true);
+    expect(G.canVisit(a, "foggy")).toBe(false);
+  });
+
+  it("a world's rule applies during the visit, and its goal finishes it for Starlight", () => {
+    const s = academy();
+    G.visitWorld(s, "lowgravity", () => 0);
+    s.tiers[0].bought = 1;
+    s.tiers[4].bought = 1;
+    s.world = null;
+    const low = G.tierMultiplier(s, 0);
+    const high = G.tierMultiplier(s, 4);
+    s.world = "lowgravity";
+    expect(G.tierMultiplier(s, 0)).toBeCloseTo(low * 0.1);
+    expect(G.tierMultiplier(s, 4)).toBeCloseTo(high * 10);
+    s.earnedThisRun = 1e121;
+    G.step(s, 0.01);
+    expect(s.world).toBe(null);
+    expect(s.starlight).toBe(1);
+    expect(G.worldPower(s, "lowgravity")).toBe(1);
+    expect(G.canVisit(s, "foggy")).toBe(true); // linked neighbours open up
+  });
+
+  it("linked finished worlds count double", () => {
+    const s = academy();
+    s.worldsDone = ["foggy"];
+    expect(G.worldPower(s, "foggy")).toBe(1);
+    s.worldsDone.push("lowgravity");
+    expect(G.worldPower(s, "foggy")).toBe(2);
+    expect(G.worldPower(s, "twinsuns")).toBe(0);
+  });
+
+  it("Starlight buys Brighter Stars", () => {
+    const s = academy();
+    s.starlight = 3;
+    const before = G.globalMultiplier(s);
+    expect(G.buyStar(s, "brighter")).toBe(true);
+    expect(G.globalMultiplier(s)).toBeCloseTo(before * 10);
+    expect(G.starCost(s, "brighter")).toBe(2);
+  });
+
+  it("founding a campus starts over like a Release Day and lasts through retraining", () => {
+    const s = academy();
+    s.labsFounded = 7;
+    s.inspiration = 40;
+    s.releases = 3;
+    s.delight = 5;
+    G.visitWorld(s, "lowgravity", () => 0);
+    expect(s.labsFounded).toBe(0);
+    expect(s.inspiration).toBe(0);
+    expect(s.delight).toBe(5);
+    expect(s.releases).toBe(3);
+    expect(s.traitChoices).toBe(null);
+    s.earnedThisRun = 1e10;
+    G.retrain(s, () => 0);
+    expect(s.world).toBe("lowgravity");
+  });
+});
+
+describe("Starlight trickle", () => {
+  it("each finished world sends 1 Starlight per real day", () => {
+    const s = G.newGame(0);
+    s.worldsDone = ["lowgravity", "foggy"];
+    G.tickClock(s, 86400);
+    expect(s.starlight).toBeCloseTo(2);
+  });
+});
