@@ -27,6 +27,11 @@ Datacenter and Breakthrough rewards stay. It pays **Delight** (based on lifetime
 Inspiration), which builds a little town whose buildings each add a new mechanic.
 Numbers stop at 1e300 so nothing overflows; Release Day always arrives well before.
 
+After the first Release Day, **Friendly Labs** post three daily requests and one weekly
+one that pay **Goodwill**. Goodwill, Kilowatts and donated Album models build four
+**Wonders** (once the town has a Lighthouse), each changing the game for good. After
+5 and 10 Release Days the town can found Neolabs and hold Release Day on its own.
+
 Design doc: https://claude.ai/artifact/Y4raRuVURVG2wSHJDJHugG
 
 ## Play
@@ -59,4 +64,4 @@ install it as an app. It works offline after the first load.
 ## Not built yet
 
 Model postcards and the daily question from the design
-doc, and Friendly Labs, Wonders and the Constellation Academy.
+doc, and the Constellation Academy.

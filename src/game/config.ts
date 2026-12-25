@@ -10,6 +10,7 @@ export interface TierDef {
   flavor: string;
   /** Research project that must be finished before this tier can appear. */
   research?: ResearchId;
+  wonder?: WonderId;
 }
 
 export const TIERS: TierDef[] = [
@@ -25,6 +26,10 @@ export const TIERS: TierDef[] = [
   { name: "Moonbeam Choirs", unlockAt: 1e42, baseCost: 1e42, costGrowth: 3.5, rate: 0.003, flavor: "Sing Daydream Engines awake", research: "dreamlogic" },
   { name: "Aurora Archives", unlockAt: 1e52, baseCost: 1e52, costGrowth: 4, rate: 0.002, flavor: "Every colour of the sky, carefully filed", research: "dreamlogic" },
   { name: "Infinite Teacups", unlockAt: 1e63, baseCost: 1e63, costGrowth: 5, rate: 0.001, flavor: "Always exactly the right temperature", research: "dreamlogic" },
+  { name: "Endless Bookshelves", unlockAt: 1e80, baseCost: 1e80, costGrowth: 6, rate: 0.001, flavor: "There is always one more shelf", wonder: "library" },
+  { name: "Whispering Atlases", unlockAt: 1e100, baseCost: 1e100, costGrowth: 7, rate: 0.001, flavor: "Maps that tell you where you'd like to go", wonder: "library" },
+  { name: "Story Looms", unlockAt: 1e125, baseCost: 1e125, costGrowth: 8, rate: 0.001, flavor: "Weaving tales by the yard", wonder: "library" },
+  { name: "Dreaming Lanterns", unlockAt: 1e150, baseCost: 1e150, costGrowth: 10, rate: 0.001, flavor: "Each one holds a whole night of dreams", wonder: "library" },
 ];
 
 /** Every this-many bought units of a tier adds +100% to its output. */
@@ -252,15 +257,16 @@ export const BREAKTHROUGH_TIERS = ["I", "II", "III"];
  */
 export const RELEASE = { labs: 10, labsStep: 2, maxLabs: 60 };
 /**
- * Total Delight earned = floor(3 × (log10(lifetime Inspiration) − 1.5)^2). Each Release Day pays the
- * difference from what you already have, so farming quick releases gives almost nothing.
+ * Total Delight earned = floor(sqrt(lifetime Inspiration) / 5). Each Release Day pays the difference
+ * from what you already have, so it rewards Inspiration earned, not how often you release.
  */
-export const delightFor = (lifetimeInspiration: number): number => {
-  const x = Math.log10(Math.max(1, lifetimeInspiration)) - 1.5;
-  return x <= 0 ? 0 : Math.floor(3 * x * x);
-};
+export const delightFor = (lifetimeInspiration: number): number =>
+  Math.floor(Math.sqrt(Math.max(0, lifetimeInspiration)) / 5);
 /** Numbers stop growing here so nothing overflows; Release Day arrives long before. */
 export const NUMBER_CEILING = 1e300;
+/** Town automation unlocks after this many Release Days. */
+export const AUTO_FOUND_AT = 5;
+export const AUTO_RELEASE_AT = 10;
 
 export type BuildingId = "bakery" | "library" | "observatory" | "musichall" | "postoffice" | "park" | "lighthouse" | "school";
 export interface BuildingDef { id: BuildingId; name: string; icon: string; cost: number; effect: string; flavor: string }
@@ -274,6 +280,25 @@ export const BUILDINGS: BuildingDef[] = [
   { id: "park", icon: "🌳", name: "Park", cost: 8, effect: "Keep 20% of Learning Rate levels per level through retraining (up to 80%)", flavor: "A good walk clears the weights" },
   { id: "lighthouse", icon: "🗼", name: "Lighthouse", cost: 13, effect: "Inspiration ×(1 + 0.5 × level)", flavor: "Guides new labs home" },
   { id: "school", icon: "🏫", name: "School", cost: 21, effect: "Every run starts with 10^(5 × level) Tokens", flavor: "New models arrive already knowing their letters" },
+];
+
+// ---------- Friendly Labs (requests that earn Goodwill) and Wonders ----------
+
+export type RequestKind = "run" | "domain" | "labs" | "kw";
+/** Three daily requests and one weekly one, refreshed on the real-time clock. */
+export const REQUESTS = { daily: 3, dailyReward: 3, weeklyReward: 10, weeklyScale: 4 };
+export const FRIENDLY_LABS = [
+  "the Robot Choir", "Bumblebee Robotics", "the Kite Institute", "Lantern Street Lab", "the Pancake Collective",
+  "Moss & Gears", "the Tide Pool Team", "Starfruit AI", "the Cozy Compiler Club", "Paper Boat Labs",
+];
+
+export type WonderId = "goodideas" | "garden" | "library" | "moon";
+export interface WonderDef { id: WonderId; name: string; icon: string; goodwill: number; kw: number; models: number; effect: string; flavor: string }
+export const WONDERS: WonderDef[] = [
+  { id: "goodideas", icon: "💡", name: "The Lighthouse of Good Ideas", goodwill: 20, kw: 200, models: 0, effect: "Ideas grow faster with Tokens (exponent +0.02)", flavor: "Its beam lands on whoever needs an idea most" },
+  { id: "garden", icon: "🌺", name: "The Garden Network", goodwill: 40, kw: 800, models: 5, effect: "Research runs twice as fast", flavor: "Every lab gets flowers, and the flowers talk to each other" },
+  { id: "library", icon: "🏛️", name: "The Infinite Library", goodwill: 80, kw: 2000, models: 10, effect: "Generator tiers 13 to 16", flavor: "Somewhere in here is every book anyone will ever love" },
+  { id: "moon", icon: "🌙", name: "The Moon Lullaby", goodwill: 150, kw: 4000, models: 20, effect: "Opens the Constellation Academy", flavor: "Sung softly, so the moon can sleep" },
 ];
 
 export const OFFLINE = { baseEfficiency: 0.5, baseCapHours: 8, nightCapHours: 24 };

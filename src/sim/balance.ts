@@ -9,6 +9,7 @@ import {
   datacenterUnlocked, buySolar, solarCost, buyHardware, nextHardware, buyPrefab, prefabCost, overclock,
   domainsUnlocked, setDomain, domainLevel,
   canRelease, delightGain, releaseDay, buyBuilding, buildingCost,
+  contributeToWonder, donateModel, currentWonder, neolabTarget, building,
 } from "../game/engine";
 
 const hours = Number(process.argv[2] ?? 12);
@@ -42,6 +43,7 @@ function startProjects(s: GameState) {
 
 const dcLog: string[] = [];
 const releaseRows: string[] = [];
+const wonderLog: string[] = [];
 // Study each Domain up to Mastery in this order.
 const DOMAIN_ORDER = ["astronomy", "gardening", "tinkering", "storytelling", "music", "cooking"] as const;
 function pickDomain(s: GameState) {
@@ -120,12 +122,14 @@ while (s.totalSeconds < hours * 3600) {
     console.log(`  t=${mins(s.runSeconds)}m tokens=${fmt(s.tokens)} ideas=${ideas(s)} lr=${s.lrLevel} racks=${s.racks} tiers=${s.tiers.map((t) => t.bought).join("/")}`);
   }
 
-  // Release Day as soon as it's allowed; spend Delight on the cheapest building.
-  if (canRelease(s) && delightGain(s) > 0) {
+  // Release Day as soon as it pays Delight (or Neolabs can't go further); build the Lighthouse
+  // first, then the cheapest building.
+  if (canRelease(s) && (delightGain(s) > 0 || neolabTarget(s) > 1e299)) {
     const g = releaseDay(s, rng);
     releaseRows.push(`| ${s.releases} | ${(s.totalSeconds / 3600).toFixed(1)} | ${g} |`);
     for (;;) {
-      const b = [...BUILDINGS].sort((x, y) => buildingCost(s, x.id) - buildingCost(s, y.id))[0];
+      const b = building(s, "lighthouse") === 0 ? BUILDINGS.find((x) => x.id === "lighthouse")!
+        : [...BUILDINGS].sort((x, y) => buildingCost(s, x.id) - buildingCost(s, y.id))[0];
       if (!buyBuilding(s, b.id)) break;
     }
     inspirationTotal = 0;
@@ -150,7 +154,14 @@ while (s.totalSeconds < hours * 3600) {
     continue;
   }
 
-  if (Math.floor(s.totalSeconds) % 60 === 0) { runDatacenter(s); pickDomain(s); }
+  if (Math.floor(s.totalSeconds) % 60 === 0) {
+    runDatacenter(s);
+    pickDomain(s);
+    const w = currentWonder(s);
+    contributeToWonder(s);
+    while (donateModel(s));
+    if (w && !currentWonder(s)?.id.includes(w.id) && s.wonders.includes(w.id)) wonderLog.push(`| ${w.name} | ${(s.totalSeconds / 3600).toFixed(1)} |`);
+  }
   // Manual retraining (until Auto-Graduate is bought): when Wisdom at least doubles and the
   // run has had 5 minutes, or Wisdom gain would be 10x, or the run has dragged past 30 minutes.
   if (hasTree(s, "autograd")) continue;
@@ -192,8 +203,14 @@ for (const r of dcLog) console.log(r);
 console.log("\nRelease Days:\n");
 console.log("| Release | At (h) | Delight gained |");
 console.log("| --- | --- | --- |");
-for (const r of releaseRows) console.log(r);
+releaseRows.forEach((r, i) => { if (i < 20 || (i + 1) % 100 === 0) console.log(r); });
+if (releaseRows.length > 20) console.log(`(${releaseRows.length} Release Days in all; after the first 20, every 100th is shown.)`);
 console.log(`Town at the end: ${BUILDINGS.map((b) => `${b.name} ${s.town[b.id] ?? 0}`).join(", ")}.`);
+console.log("\nWonders finished:\n");
+console.log("| Wonder | At (h) |");
+console.log("| --- | --- |");
+for (const r of wonderLog) console.log(r);
+console.log(`Goodwill unspent: ${s.goodwill}, wonder parts: ${JSON.stringify(s.wonderParts)}, kW ${s.kilowatts.toFixed(0)}, requests now: ${s.requests.map((r) => `${r.kind}${r.done ? " done" : ""}`).join(", ")}.`);
 console.log(`\nDomain levels at the end: ${DOMAIN_ORDER.map((d) => `${d} ${domainLevel(s, d)}`).join(", ")}.`);
 console.log(`\nDatacenter at the end: Solar Garden Lv ${s.solar}, ${s.kilowatts.toFixed(1)} kW banked, Prefab Lv ${s.prefab}.`);
 console.log(`\nNow in lab ${s.labsFounded + 1}: ${runInLab} models, current run ${mins(s.runSeconds)} min, earned ${fmt(s.earnedThisRun)}. Auto-graduations: ${autoRuns}.`);

@@ -6,13 +6,23 @@ import {
   MODEL_NAMES, IDEAS_EXPONENT, NEOLAB_AT, NEOLAB_STEP, inspirationFor, LAB_UPGRADES, LAB_NAMES,
   RESEARCH, RESEARCH_UNLOCK_LABS, RESEARCH_BASE_SLOTS, SOLAR, HARDWARE, COOLING, PREFAB,
   DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_UNLOCK_LABS,
-  RELEASE, delightFor, NUMBER_CEILING, BUILDINGS,
-  type DomainId, type BreakthroughId, type BuildingId,
+  RELEASE, delightFor, NUMBER_CEILING, AUTO_FOUND_AT, AUTO_RELEASE_AT, BUILDINGS, REQUESTS, FRIENDLY_LABS, WONDERS, DOMAINS,
+  type DomainId, type BreakthroughId, type BuildingId, type RequestKind, type WonderId,
   type TrickId, type TraitId, type WisdomId, type LabId, type ResearchId,
 } from "./config";
 
 export interface Tier { bought: number; amount: number }
 export interface Ancestor { name: string; trait: TraitId; capability: number }
+export interface Request {
+  kind: RequestKind;
+  lab: string; // which friendly lab asked
+  target: number;
+  progress: number;
+  reward: number; // Goodwill
+  domain?: DomainId;
+  weekly: boolean;
+  done: boolean;
+}
 export interface Project { id: ResearchId; left: number } // seconds of real time left
 
 export interface GameState {
@@ -66,6 +76,17 @@ export interface GameState {
   inspirationLifetime: number; // all Inspiration ever earned
   delightEarned: number; // all Delight ever earned
   town: Partial<Record<BuildingId, number>>;
+  autoFound: boolean;
+  autoRelease: boolean;
+  // Friendly Labs and Wonders (forever)
+  clock: number; // real seconds since the game began, for daily and weekly requests
+  bestEver: number; // most Tokens earned in one run, ever
+  goodwill: number;
+  requests: Request[];
+  requestDay: number;
+  requestWeek: number;
+  wonderParts: Partial<Record<WonderId, { goodwill: number; kw: number; models: number }>>;
+  wonders: WonderId[]; // finished
   lastSeen: number; // ms timestamp, set by the caller
   totalSeconds: number;
 }
@@ -82,7 +103,8 @@ export function newGame(now = 0): GameState {
     research: [], projects: [], autobuyShare: 1,
     kilowatts: 0, solar: 1, hardware: 0, prefab: 0, overclockLeft: 0, cooldownLeft: 0,
     domain: null, domains: {}, breakthroughs: {}, challenge: null, challengeNote: null,
-    releases: 0, delight: 0, inspirationLifetime: 0, delightEarned: 0, town: {},
+    releases: 0, delight: 0, inspirationLifetime: 0, delightEarned: 0, town: {}, autoFound: false, autoRelease: false,
+    clock: 0, bestEver: 0, goodwill: 0, requests: [], requestDay: -1, requestWeek: -1, wonderParts: {}, wonders: [],
     lastSeen: now, totalSeconds: 0,
   };
 }
@@ -93,6 +115,7 @@ const has = (s: GameState, id: TrickId) => s.tricks.includes(id) && !inChallenge
 export const building = (s: GameState, id: BuildingId) => s.town[id] ?? 0;
 /** Neolabs founded, counting every one before a Release Day as "many" for unlocks. */
 const labsEver = (s: GameState) => (s.releases > 0 ? Infinity : s.labsFounded);
+export const hasWonder = (s: GameState, id: WonderId) => s.wonders.includes(id);
 export const inChallenge = (s: GameState, id: BreakthroughId) => s.challenge?.id === id;
 export const cleared = (s: GameState, id: BreakthroughId) => s.breakthroughs[id] ?? 0;
 export const domainLevel = (s: GameState, id: DomainId) => s.domains[id]?.level ?? 0;
@@ -215,7 +238,8 @@ export const ideasMultiplier = (s: GameState) =>
 
 const giftIdeas = (s: GameState) => (hasTree(s, "gifts") ? 10 : 0);
 export const ideasExponent = (s: GameState) =>
-  (hasResearch(s, "incubator") ? 0.28 : IDEAS_EXPONENT) + 0.01 * cleared(s, "nocoffee");
+  (hasResearch(s, "incubator") ? 0.28 : IDEAS_EXPONENT) + 0.01 * cleared(s, "nocoffee") +
+  (hasWonder(s, "goodideas") ? 0.02 : 0);
 
 /** Ideas earned so far this run, from Tokens earned (spending Tokens never lowers it). */
 export const ideasEarned = (s: GameState) =>
@@ -256,6 +280,8 @@ export function labCost(s: GameState, id: LabId): number {
 
 export function tierUnlocked(s: GameState, i: number): boolean {
   if (i >= 4 && inChallenge(s, "tiny")) return false;
+  const wonder = TIERS[i].wonder;
+  if (wonder && !hasWonder(s, wonder)) return false;
   const gate = TIERS[i].research;
   if (gate && !hasResearch(s, gate)) return false;
   return s.earnedThisRun >= TIERS[i].unlockAt || s.tiers[i].bought > 0;
@@ -443,6 +469,7 @@ export function foundNeolab(s: GameState, rng: () => number = Math.random): numb
   s.inspiration += gain;
   s.inspirationLifetime += gain;
   s.labsFounded++;
+  for (const r of s.requests) if (r.kind === "labs") bumpRequest(s, r, r.progress + 1);
   resetLab(s, fame, keptTree, rng);
   return gain;
 }
@@ -509,6 +536,7 @@ export function setDomain(s: GameState, id: DomainId | null) {
 function gainDomainXp(s: GameState) {
   const xp = domainXpGain(s);
   if (!xp || !s.domain) return;
+  for (const r of s.requests) if (r.kind === "domain" && r.domain === s.domain) bumpRequest(s, r, r.progress + 1);
   const d = s.domains[s.domain] ?? { level: 0, xp: 0 };
   d.xp += xp;
   while (d.xp >= domainLevelCost(d.level)) {
@@ -621,7 +649,9 @@ export function overclock(s: GameState): boolean {
 
 /** Real-time Datacenter clock: Kilowatts and the Cooling cycle. */
 export function tickDatacenter(s: GameState, seconds: number) {
-  s.kilowatts += kwPerSecond(s) * seconds;
+  const kw = kwPerSecond(s) * seconds;
+  s.kilowatts += kw;
+  if (kw > 0) for (const r of s.requests) if (r.kind === "kw") bumpRequest(s, r, r.progress + kw);
   if (s.overclockLeft > 0) {
     s.overclockLeft -= seconds;
     if (s.overclockLeft <= 0) {
@@ -631,6 +661,119 @@ export function tickDatacenter(s: GameState, seconds: number) {
   } else if (s.cooldownLeft > 0) {
     s.cooldownLeft = Math.max(0, s.cooldownLeft - seconds);
   }
+}
+
+// ---------- Friendly Labs ----------
+
+export const friendlyLabsUnlocked = (s: GameState) => s.releases > 0;
+
+function seededRng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A request from a friendly lab, sized to where the player is now. */
+export function makeRequest(s: GameState, seed: number, weekly: boolean): Request {
+  const rng = seededRng(seed);
+  const kinds: RequestKind[] = ["run", "labs"];
+  if (domainsUnlocked(s)) kinds.push("domain");
+  if (datacenterUnlocked(s)) kinds.push("kw");
+  const kind = kinds[Math.floor(rng() * kinds.length)];
+  const lab = FRIENDLY_LABS[Math.floor(rng() * FRIENDLY_LABS.length)];
+  const scale = weekly ? REQUESTS.weeklyScale : 1;
+  const r: Request = { kind, lab, target: 0, progress: 0, reward: weekly ? REQUESTS.weeklyReward : REQUESTS.dailyReward, weekly, done: false };
+  if (kind === "run") {
+    const orders = Math.ceil(Math.log10(Math.max(s.bestEver, 1e12))) + 1 + Math.floor(rng() * 3) + (weekly ? 5 : 0);
+    r.target = Math.pow(10, Math.min(orders, 290));
+  } else if (kind === "labs") {
+    r.target = (2 + Math.floor(rng() * 3)) * scale;
+  } else if (kind === "domain") {
+    r.domain = DOMAINS[Math.floor(rng() * DOMAINS.length)].id;
+    r.target = (5 + Math.floor(rng() * 10)) * scale;
+  } else {
+    r.target = Math.max(10, Math.round(kwPerSecond(s) * 3600 * (4 + rng() * 8))) * scale;
+  }
+  return r;
+}
+
+function bumpRequest(s: GameState, r: Request, progress: number) {
+  if (r.done) return;
+  r.progress = Math.min(progress, r.target);
+  if (r.progress >= r.target) {
+    r.done = true;
+    s.goodwill += r.reward;
+  }
+}
+
+/** Real-time clock: posts fresh daily requests each day and a weekly one each week. */
+export function tickClock(s: GameState, seconds: number) {
+  s.clock += seconds;
+  if (!friendlyLabsUnlocked(s)) return;
+  const day = Math.floor(s.clock / 86400);
+  const week = Math.floor(day / 7);
+  if (day !== s.requestDay) {
+    const weekly = s.requests.filter((r) => r.weekly);
+    const daily = Array.from({ length: REQUESTS.daily }, (_, k) => makeRequest(s, day * 101 + k * 7 + 1, false));
+    s.requests = [...weekly, ...daily];
+    s.requestDay = day;
+  }
+  if (week !== s.requestWeek) {
+    s.requests = [makeRequest(s, week * 977 + 3, true), ...s.requests.filter((r) => !r.weekly)];
+    s.requestWeek = week;
+  }
+}
+
+// ---------- Wonders ----------
+
+export const wondersUnlocked = (s: GameState) => building(s, "lighthouse") > 0;
+export const wonderDef = (id: WonderId) => WONDERS.find((w) => w.id === id)!;
+export const wonderParts = (s: GameState, id: WonderId) => s.wonderParts[id] ?? { goodwill: 0, kw: 0, models: 0 };
+/** Wonders are built one at a time, in order. */
+export const currentWonder = (s: GameState) => WONDERS.find((w) => !hasWonder(s, w.id));
+
+function finishWonder(s: GameState, id: WonderId) {
+  const def = wonderDef(id);
+  const p = wonderParts(s, id);
+  if (p.goodwill >= def.goodwill && p.kw >= def.kw && p.models >= def.models && !hasWonder(s, id)) s.wonders.push(id);
+}
+/** Give as much Goodwill and Kilowatts as the current Wonder still needs. */
+export function contributeToWonder(s: GameState): boolean {
+  const w = currentWonder(s);
+  if (!w || !wondersUnlocked(s)) return false;
+  const p = { ...wonderParts(s, w.id) };
+  const gw = Math.min(s.goodwill, w.goodwill - p.goodwill);
+  const kw = Math.min(s.kilowatts, w.kw - p.kw);
+  if (gw <= 0 && kw <= 0) return false;
+  s.goodwill -= gw;
+  s.kilowatts -= kw;
+  p.goodwill += gw;
+  p.kw += kw;
+  s.wonderParts[w.id] = p;
+  finishWonder(s, w.id);
+  return true;
+}
+/** Donate the Album model with the lowest Capability to the current Wonder. */
+export function donateModel(s: GameState): boolean {
+  const w = currentWonder(s);
+  if (!w || !wondersUnlocked(s) || s.album.length === 0) return false;
+  const p = { ...wonderParts(s, w.id) };
+  if (p.models >= w.models) return false;
+  let j = 0;
+  s.album.forEach((a, i) => { if (a.capability < s.album[j].capability) j = i; });
+  s.album.splice(j, 1);
+  const shift = (t: number | null) => (t === null || t === j ? null : t > j ? t - 1 : t);
+  s.teacher = shift(s.teacher);
+  s.teacher2 = shift(s.teacher2);
+  p.models++;
+  s.wonderParts[w.id] = p;
+  finishWonder(s, w.id);
+  return true;
 }
 
 // ---------- research ----------
@@ -664,8 +807,9 @@ export function startResearch(s: GameState, id: ResearchId): boolean {
 /** Advance running projects by real seconds. Returns the projects that finished. */
 export function tickResearch(s: GameState, seconds: number): ResearchId[] {
   const finished: ResearchId[] = [];
+  const pace = hasWonder(s, "garden") ? 2 : 1;
   for (const p of s.projects) {
-    p.left -= seconds;
+    p.left -= seconds * pace;
     if (p.left <= 0) finished.push(p.id);
   }
   if (finished.length) {
@@ -700,6 +844,19 @@ function runAutomation(s: GameState) {
  * Advance the game by dt seconds (keep dt small, e.g. 0.05 to 1).
  * Returns true if Auto-Graduate trained a new model during this step.
  */
+export const autoFoundUnlocked = (s: GameState) => s.releases >= AUTO_FOUND_AT;
+export const autoReleaseUnlocked = (s: GameState) => s.releases >= AUTO_RELEASE_AT;
+
+/** Town automation: found Neolabs and hold Release Day on their own. Keeps the current trait when it can. */
+function runTownAutomation(s: GameState, rng: () => number): boolean {
+  const trait = s.model.trait;
+  let acted = false;
+  if (s.autoRelease && autoReleaseUnlocked(s) && !s.challenge && delightGain(s) >= 1) acted = releaseDay(s, rng) > 0;
+  else if (s.autoFound && autoFoundUnlocked(s) && !s.challenge && canFoundNeolab(s) && inspirationGain(s) >= 1) acted = foundNeolab(s, rng) > 0;
+  if (acted && s.traitChoices) chooseTrait(s, trait && s.traitChoices.includes(trait) ? trait : s.traitChoices[0]);
+  return acted;
+}
+
 export function step(s: GameState, dt: number, rng: () => number = Math.random, research = true): boolean {
   if (s.traitChoices) return false;
   for (let i = s.tiers.length - 1; i >= 0; i--) {
@@ -712,6 +869,8 @@ export function step(s: GameState, dt: number, rng: () => number = Math.random, 
       s.tiers[i - 1].amount += out;
     }
   }
+  if (s.earnedThisRun > s.bestEver) s.bestEver = s.earnedThisRun;
+  for (const r of s.requests) if (r.kind === "run" && s.earnedThisRun > r.progress) bumpRequest(s, r, s.earnedThisRun);
   if (s.earnedThisRun > NUMBER_CEILING) {
     s.earnedThisRun = NUMBER_CEILING;
     s.tokens = Math.min(s.tokens, NUMBER_CEILING);
@@ -722,10 +881,12 @@ export function step(s: GameState, dt: number, rng: () => number = Math.random, 
   if (research) {
     tickResearch(s, dt);
     tickDatacenter(s, dt);
+    tickClock(s, dt);
   }
   s.wisdom += selfPlayRate(s) * dt;
   runAutomation(s);
   checkBreakthrough(s);
+  if (runTownAutomation(s, rng)) return true;
   if (autoGraduateReady(s)) {
     const trait = s.model.trait;
     retrain(s, rng);
@@ -753,5 +914,6 @@ export function catchUp(s: GameState, awaySeconds: number): number {
   // Research runs on real time, uncapped and unaffected by offline efficiency.
   tickResearch(s, Math.max(0, awaySeconds));
   tickDatacenter(s, Math.max(0, awaySeconds));
+  tickClock(s, Math.max(0, awaySeconds));
   return Math.max(0, s.earnedThisRun - before);
 }

@@ -459,13 +459,13 @@ describe("Release Day and the town", () => {
     s.labsFounded = 9;
     expect(G.canRelease(s)).toBe(false);
     s.labsFounded = 10;
-    expect(G.delightGain(s)).toBe(6); // floor(3 × (3 − 1.5)^2)
+    expect(G.delightGain(s)).toBe(6); // floor(sqrt(1000) / 5)
     G.releaseDay(s, () => 0);
     expect(G.releaseLabsNeeded(s)).toBe(12);
     s.labsFounded = 12;
     expect(G.delightGain(s)).toBe(0); // no new Inspiration, no new Delight
     s.inspirationLifetime = 1e4;
-    expect(G.delightGain(s)).toBe(12); // floor(3 × 2.5^2) = 18 total, minus 6 already earned
+    expect(G.delightGain(s)).toBe(14); // floor(100 / 5) = 20 total, minus 6 already earned
     s.releases = 100;
     expect(G.releaseLabsNeeded(s)).toBe(60); // capped so the Neolab target stays reachable
   });
@@ -513,5 +513,120 @@ describe("Release Day and the town", () => {
     G.step(s, 1);
     expect(Number.isFinite(s.tokens)).toBe(true);
     expect(s.earnedThisRun).toBe(1e300);
+  });
+});
+
+describe("Friendly Labs", () => {
+  const town = () => {
+    const s = G.newGame(0);
+    s.releases = 1;
+    s.labsFounded = 1;
+    s.bestEver = 1e40;
+    return s;
+  };
+
+  it("post three daily requests and one weekly one, refreshed on the real clock", () => {
+    const s = town();
+    G.tickClock(s, 1);
+    expect(s.requests.filter((r) => !r.weekly).length).toBe(3);
+    expect(s.requests.filter((r) => r.weekly).length).toBe(1);
+    const first = JSON.stringify(s.requests);
+    G.tickClock(s, 3600);
+    expect(JSON.stringify(s.requests)).toBe(first); // same day, same requests
+    G.tickClock(s, 86400);
+    expect(s.requests.filter((r) => !r.weekly)).not.toEqual(JSON.parse(first).filter((r: G.Request) => !r.weekly));
+  });
+
+  it("filling a request pays Goodwill once", () => {
+    const s = town();
+    s.requests = [{ kind: "labs", lab: "the Robot Choir", target: 1, progress: 0, reward: 2, weekly: false, done: false }];
+    s.requestDay = 0;
+    s.requestWeek = 0;
+    s.earnedThisRun = s.bestRun = 1e30;
+    s.wisdomEarned = 1e9;
+    G.foundNeolab(s, () => 0);
+    expect(s.goodwill).toBe(2);
+    expect(s.requests[0].done).toBe(true);
+  });
+
+  it("run requests aim above your best run so far", () => {
+    const s = town();
+    for (let seed = 0; seed < 40; seed++) {
+      const r = G.makeRequest(s, seed, false);
+      if (r.kind === "run") expect(r.target).toBeGreaterThan(1e40);
+    }
+  });
+});
+
+describe("Wonders", () => {
+  const ready = () => {
+    const s = G.newGame(0);
+    s.releases = 1;
+    s.town = { lighthouse: 1 };
+    return s;
+  };
+
+  it("take Goodwill and Kilowatts over time, one Wonder at a time", () => {
+    const s = ready();
+    s.goodwill = 15;
+    s.kilowatts = 300;
+    expect(G.contributeToWonder(s)).toBe(true);
+    expect(s.goodwill).toBe(0);
+    expect(s.kilowatts).toBe(100);
+    expect(G.hasWonder(s, "goodideas")).toBe(false);
+    const before = G.ideasExponent(s);
+    s.goodwill = 5;
+    G.contributeToWonder(s);
+    expect(G.hasWonder(s, "goodideas")).toBe(true);
+    expect(G.ideasExponent(s)).toBeCloseTo(before + 0.02);
+    expect(G.currentWonder(s)!.id).toBe("garden");
+  });
+
+  it("donated models leave the Album and Teachers stay pointed at the right model", () => {
+    const s = ready();
+    s.wonders = ["goodideas"];
+    s.album = [
+      { name: "Pip", trait: "curious", capability: 30 },
+      { name: "Mochi", trait: "dreamy", capability: 9 },
+      { name: "Fig", trait: "chatty", capability: 20 },
+    ];
+    s.teacher = 2;
+    expect(G.donateModel(s)).toBe(true);
+    expect(s.album.map((a) => a.name)).toEqual(["Pip", "Fig"]);
+    expect(s.teacher).toBe(1);
+    expect(G.wonderParts(s, "garden").models).toBe(1);
+  });
+
+  it("the Infinite Library opens tiers 13 to 16, and the Garden Network speeds research", () => {
+    const s = ready();
+    s.earnedThisRun = 1e200;
+    expect(G.tierUnlocked(s, 12)).toBe(false);
+    s.wonders = ["goodideas", "garden", "library"];
+    expect(G.tierUnlocked(s, 12)).toBe(true);
+    s.projects = [{ id: "assistant", left: 100 }];
+    G.tickResearch(s, 50);
+    expect(s.research).toContain("assistant");
+  });
+});
+
+describe("Town automation", () => {
+  it("auto-founds Neolabs and holds Release Day once unlocked", () => {
+    const s = G.newGame(0);
+    s.releases = 10;
+    s.model.trait = "dreamy";
+    s.earnedThisRun = s.bestRun = 1e30;
+    s.wisdomEarned = 1e9;
+    G.step(s, 0.01);
+    expect(s.labsFounded).toBe(0); // toggles start off
+    s.autoFound = true;
+    G.step(s, 0.01);
+    expect(s.labsFounded).toBe(1);
+    expect(s.traitChoices).toBe(null); // picked a trait on its own
+    s.autoRelease = true;
+    s.labsFounded = 30;
+    s.inspirationLifetime = 1e6;
+    G.step(s, 0.01);
+    expect(s.releases).toBe(11);
+    expect(s.delight).toBe(200);
   });
 });
