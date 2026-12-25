@@ -174,3 +174,173 @@ describe("Neolab", () => {
     expect(G.scalingPower(s)).toBeCloseTo(1.25);
   });
 });
+
+describe("Compute", () => {
+  it("Racks multiply Token output by (1 + 0.5 x Racks)^2", () => {
+    const s = G.newGame();
+    s.racks = 4;
+    expect(G.rackMultiplier(s)).toBe(9);
+    s.racks = 10;
+    expect(G.rackMultiplier(s)).toBe(36);
+  });
+
+  it("Lasting Racks raises each Rack to +75%", () => {
+    const s = G.newGame();
+    s.racks = 4;
+    s.tree = ["lasting"];
+    expect(G.rackMultiplier(s)).toBe(16);
+  });
+});
+
+describe("Research", () => {
+  const ready = () => {
+    const s = G.newGame();
+    s.labsFounded = 2;
+    s.wisdom = 1e7;
+    return s;
+  };
+
+  it("opens after two Neolabs", () => {
+    const s = G.newGame();
+    s.wisdom = 1e7;
+    expect(G.startResearch(s, "assistant")).toBe(false);
+    s.labsFounded = 2;
+    expect(G.startResearch(s, "assistant")).toBe(true);
+  });
+
+  it("costs Wisdom, takes real time, and respects slots and prerequisites", () => {
+    const s = ready();
+    expect(G.startResearch(s, "wisdomwell")).toBe(false); // needs Lab Assistant
+    expect(G.startResearch(s, "assistant")).toBe(true);
+    expect(s.wisdom).toBe(1e7 - 100);
+    expect(G.startResearch(s, "attention2")).toBe(false); // only one slot
+    G.tickResearch(s, 1799);
+    expect(G.hasResearch(s, "assistant")).toBe(false);
+    G.tickResearch(s, 1);
+    expect(G.hasResearch(s, "assistant")).toBe(true);
+    expect(G.researchSlots(s)).toBe(2);
+    expect(G.startResearch(s, "attention2")).toBe(true);
+    expect(G.startResearch(s, "wisdomwell")).toBe(true);
+  });
+
+  it("keeps running while the app is closed, beyond the offline cap", () => {
+    const s = ready();
+    G.startResearch(s, "assistant");
+    G.tickResearch(s, 1800);
+    G.startResearch(s, "wisdomwell"); // 3 hours
+    G.startResearch(s, "attention2"); // 1 hour
+    G.catchUp(s, 100 * 3600);
+    expect(G.hasResearch(s, "wisdomwell")).toBe(true);
+    expect(G.hasResearch(s, "attention2")).toBe(true);
+  });
+
+  it("survives founding a Neolab", () => {
+    const s = ready();
+    s.research = ["wisdomwell", "permatricks"];
+    s.earnedThisRun = 1e30;
+    G.foundNeolab(s, () => 0);
+    expect(s.research).toEqual(["wisdomwell", "permatricks"]);
+  });
+
+  it("Wisdom Well multiplies Wisdom gained by 10", () => {
+    const s = ready();
+    s.earnedThisRun = 1e12;
+    expect(G.wisdomGain(s)).toBe(10);
+    s.research = ["wisdomwell"];
+    expect(G.wisdomGain(s)).toBe(100);
+  });
+
+  it("Daydream Engines gate tier 9", () => {
+    const s = ready();
+    s.earnedThisRun = 1e40;
+    expect(G.tierUnlocked(s, 8)).toBe(false);
+    s.research = ["daydream"];
+    expect(G.tierUnlocked(s, 8)).toBe(true);
+    expect(G.tierUnlocked(s, 9)).toBe(false); // Dream Logic opens 10 to 12
+  });
+
+  it("Permanent Tricks keeps Tricks through retraining", () => {
+    const s = ready();
+    s.research = ["permatricks"];
+    s.tricks = ["coffee", "synthetic"];
+    s.earnedThisRun = 1e9;
+    G.retrain(s, () => 0);
+    expect(s.tricks).toEqual(["coffee", "synthetic"]);
+  });
+
+  it("a second Teacher passes on its trait", () => {
+    const s = ready();
+    s.album = [
+      { name: "Pip", trait: "curious", capability: 9 },
+      { name: "Mochi", trait: "dreamy", capability: 9 },
+    ];
+    G.setTeacher(s, 0);
+    G.setTeacher2(s, 1);
+    expect(s.teacher2).toBe(null); // needs Longer Attention
+    s.research = ["attention2"];
+    G.setTeacher2(s, 1);
+    expect(G.traitStrength(s, "dreamy")).toBe(0.5);
+  });
+});
+
+describe("Datacenter", () => {
+  const dc = () => {
+    const s = G.newGame(0);
+    s.research = ["batteries"];
+    return s;
+  };
+
+  it("stays shut until Better Batteries is researched", () => {
+    const s = G.newGame(0);
+    s.kilowatts = 1e6;
+    expect(G.kwPerSecond(s)).toBe(0);
+    expect(G.buySolar(s)).toBe(false);
+    expect(G.overclock(s)).toBe(false);
+  });
+
+  it("the Solar Garden makes Kilowatts in real time, also while away", () => {
+    const s = dc();
+    G.tickDatacenter(s, 3600);
+    expect(s.kilowatts).toBeCloseTo(2);
+    const before = s.kilowatts;
+    G.catchUp(s, 10 * 3600);
+    expect(s.kilowatts - before).toBeCloseTo(20); // real time, not offline-efficiency time
+  });
+
+  it("better hardware raises the Rack exponent", () => {
+    const s = dc();
+    s.racks = 10;
+    const base = G.rackMultiplier(s);
+    s.kilowatts = 12;
+    expect(G.buyHardware(s)).toBe(true);
+    expect(s.kilowatts).toBe(0);
+    expect(G.rackMultiplier(s)).toBeCloseTo(base * 6);
+  });
+
+  it("Overclock doubles Racks for an hour, then cools down", () => {
+    const s = dc();
+    s.racks = 10;
+    const base = G.rackMultiplier(s);
+    expect(G.overclock(s)).toBe(true);
+    expect(G.rackMultiplier(s)).toBeCloseTo(base * (11 / 6) ** 2);
+    expect(G.overclock(s)).toBe(false);
+    G.tickDatacenter(s, 3700);
+    expect(s.overclockLeft).toBe(0);
+    expect(s.cooldownLeft).toBeCloseTo(3500);
+    expect(G.canOverclock(s)).toBe(false);
+    G.tickDatacenter(s, 3500);
+    expect(G.canOverclock(s)).toBe(true);
+  });
+
+  it("Prefab Racks give a new lab its starting Racks and survive the reset", () => {
+    const s = dc();
+    s.kilowatts = 50;
+    expect(G.buyPrefab(s)).toBe(true);
+    s.earnedThisRun = s.bestRun = 1e30;
+    s.wisdomEarned = 1e9;
+    G.foundNeolab(s, () => 0);
+    expect(s.racks).toBe(5);
+    expect(s.prefab).toBe(1);
+    expect(s.research).toContain("batteries");
+  });
+});
