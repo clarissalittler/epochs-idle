@@ -8,6 +8,8 @@ export interface TierDef {
   costGrowth: number;
   rate: number; // units of the tier below (or Tokens for tier 1) per unit per second
   flavor: string;
+  /** Research project that must be finished before this tier can appear. */
+  research?: ResearchId;
 }
 
 export const TIERS: TierDef[] = [
@@ -19,6 +21,10 @@ export const TIERS: TierDef[] = [
   { name: "Dreamers", unlockAt: 1e13, baseCost: 1e13, costGrowth: 1.8, rate: 0.01, flavor: "Train in their sleep" },
   { name: "Constellations", unlockAt: 1e18, baseCost: 1e18, costGrowth: 2.0, rate: 0.0075, flavor: "Models made of starlight" },
   { name: "Wonder Engines", unlockAt: 1e25, baseCost: 1e25, costGrowth: 2.5, rate: 0.005, flavor: "Nobody is sure how they work, and they are delighted about it" },
+  { name: "Daydream Engines", unlockAt: 1e33, baseCost: 1e33, costGrowth: 3, rate: 0.004, flavor: "They stare out of the window very productively", research: "daydream" },
+  { name: "Moonbeam Choirs", unlockAt: 1e42, baseCost: 1e42, costGrowth: 3.5, rate: 0.003, flavor: "Sing Daydream Engines awake", research: "dreamlogic" },
+  { name: "Aurora Archives", unlockAt: 1e52, baseCost: 1e52, costGrowth: 4, rate: 0.002, flavor: "Every colour of the sky, carefully filed", research: "dreamlogic" },
+  { name: "Infinite Teacups", unlockAt: 1e63, baseCost: 1e63, costGrowth: 5, rate: 0.001, flavor: "Always exactly the right temperature", research: "dreamlogic" },
 ];
 
 /** Every this-many bought units of a tier adds +100% to its output. */
@@ -154,6 +160,38 @@ export const LAB_UPGRADES: LabDef[] = [
 export const LAB_NAMES = [
   "The Garage", "The Treehouse", "Lighthouse Lab", "The Bakery Basement", "Cloud Nine Labs",
   "The Greenhouse", "Lantern Works", "The Observatory", "Puddle Jump Labs", "The Orchard",
+];
+
+// ---------- Research: real-time projects ----------
+// Projects take real time (they keep running while the app is closed), cost Wisdom, and are
+// never lost. Every project is a big unlock, not a small multiplier.
+export type ResearchId =
+  | "assistant" | "attention2" | "wisdomwell" | "overnight" | "incubator" | "daydream"
+  | "genetics" | "permatricks" | "maestro" | "nightowls" | "selfplay" | "founders2"
+  | "blueprints" | "assistants" | "experts" | "dreamlogic";
+export interface ResearchDef {
+  id: ResearchId; name: string; hours: number; cost: number; effect: string; flavor: string;
+  requires?: ResearchId[];
+}
+export const RESEARCH_UNLOCK_LABS = 2; // Neolabs founded before Research opens
+export const RESEARCH_BASE_SLOTS = 1;
+export const RESEARCH: ResearchDef[] = [
+  { id: "assistant", name: "Lab Assistant", hours: 0.5, cost: 100, effect: "+1 research slot", flavor: "Very keen, slightly sticky" },
+  { id: "attention2", name: "Longer Attention", hours: 1, cost: 300, effect: "Choose a second Teacher", flavor: "Two heads are better than one" },
+  { id: "wisdomwell", name: "Wisdom Well", hours: 3, cost: 1000, effect: "Wisdom gained ×10", flavor: "Drop a coin, get an insight", requires: ["assistant"] },
+  { id: "overnight", name: "Overnight Curriculum", hours: 4, cost: 2000, effect: "Offline progress ×2 and +24 hours to the offline cap", flavor: "Lessons while you sleep", requires: ["assistant"] },
+  { id: "incubator", name: "Idea Incubator", hours: 6, cost: 5000, effect: "Ideas grow faster: Tokens^0.28 instead of ^0.25", flavor: "Keeps ideas warm until they hatch", requires: ["wisdomwell"] },
+  { id: "daydream", name: "Daydream Engines", hours: 8, cost: 1e4, effect: "Generator tier 9: Daydream Engines", flavor: "Staring out of windows, at scale", requires: ["wisdomwell"] },
+  { id: "genetics", name: "Trait Genetics", hours: 12, cost: 2e4, effect: "Each new model also carries its Teacher's trait at full strength", flavor: "It has its mother's curiosity", requires: ["attention2"] },
+  { id: "permatricks", name: "Permanent Tricks", hours: 12, cost: 3e4, effect: "Tricks are never lost when you train a new model", flavor: "Some things you never forget", requires: ["incubator"] },
+  { id: "maestro", name: "Milestone Maestro", hours: 16, cost: 5e4, effect: "Milestone bonus every 15 bought (Big Batches: 12)", flavor: "Celebrate early, celebrate often", requires: ["daydream"] },
+  { id: "nightowls", name: "Night Owls", hours: 24, cost: 1e5, effect: "+1 research slot", flavor: "Who? Who is researching? We are", requires: ["overnight"] },
+  { id: "selfplay", name: "Self-Play", hours: 24, cost: 1e5, effect: "Album models earn Wisdom while idle: 1% of this lab's Wisdom per hour, per 10 models", flavor: "They play chess with themselves and are very gracious about it", requires: ["genetics"] },
+  { id: "founders2", name: "Inspired Founders", hours: 24, cost: 2e5, effect: "Inspiration gained ×3", flavor: "A whiteboard full of happy arrows", requires: ["wisdomwell", "nightowls"] },
+  { id: "blueprints", name: "Neolab Blueprints", hours: 48, cost: 5e5, effect: "One-time Wisdom upgrades carry over to new Neolabs", flavor: "This time, the coffee machine goes by the window", requires: ["founders2"] },
+  { id: "assistants", name: "Teaching Assistants", hours: 48, cost: 5e5, effect: "Autobuyers can be limited to a share of your Tokens, and tiers 9 to 12 get autobuyers", flavor: "Helpful, and very good at budgets", requires: ["maestro"] },
+  { id: "experts", name: "Mixture of Experts", hours: 48, cost: 1e6, effect: "Every generator ×(1 + 0.5 × tiers unlocked)", flavor: "Everyone is the expert on something", requires: ["maestro", "permatricks"] },
+  { id: "dreamlogic", name: "Dream Logic", hours: 72, cost: 2e6, effect: "Generator tiers 10 to 12", flavor: "Makes perfect sense until you wake up", requires: ["daydream", "experts"] },
 ];
 
 export const OFFLINE = { baseEfficiency: 0.5, baseCapHours: 8, nightCapHours: 24 };

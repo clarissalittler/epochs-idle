@@ -1,10 +1,10 @@
 import "./style.css";
-import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
+import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
 import * as G from "../game/engine";
 import { fmt, fmtTime } from "../game/format";
 import { load, save, wipe } from "../game/save";
 
-type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab";
+type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research";
 let tab: Tab = (new URLSearchParams(location.search).get("tab") as Tab) || "lab";
 let buyMax = false;
 let awayNote: string | null = null;
@@ -67,7 +67,7 @@ function retrainBar(): string {
 function tabs(): string {
   const t = (id: Tab, label: string, show = true) =>
     show ? `<button class="tab ${tab === id ? "on" : ""}" data-action="tab" data-id="${id}">${label}</button>` : "";
-  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}</nav>`;
+  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}</nav>`;
 }
 
 function nextRackGain(): string {
@@ -126,13 +126,51 @@ function tricks(): string {
 }
 
 function album(): string {
-  const bonus = `<div class="small center">The Family Album boosts Token output ×${fmt(G.albumMultiplier(s))}. Pick a Teacher to pass on half of its trait.</div>`;
-  return bonus + s.album.map((a, i) => `
-    <div class="row ${s.teacher === i ? "teacher" : ""}">
+  const two = G.hasResearch(s, "attention2");
+  const bonus = `<div class="small center">The Family Album boosts Token output ×${fmt(G.albumMultiplier(s))}. Pick a Teacher to pass on half of its trait${two ? ", and a second Teacher too" : ""}.</div>`;
+  return bonus + s.album.map((a, i) => {
+    const isT = s.teacher === i;
+    const isT2 = s.teacher2 === i;
+    const second = two && !isT
+      ? `<button class="buy wis" data-action="teacher2" data-id="${i}">${isT2 ? "2nd ✓" : "2nd Teacher"}</button>` : "";
+    return `
+    <div class="row ${isT || isT2 ? "teacher" : ""}">
       <div class="info"><div class="title">🎓 ${a.name} <span class="trait">${traitName(a.trait)}</span></div>
       <div class="small">Reached Capability ${a.capability.toFixed(1)}</div></div>
-      <button class="buy" data-action="teacher" data-id="${i}">${s.teacher === i ? "Teacher ✓" : "Make Teacher"}</button>
-    </div>`).reverse().join("");
+      <button class="buy" data-action="teacher" data-id="${i}">${isT ? "Teacher ✓" : "Make Teacher"}</button>${second}
+    </div>`;
+  }).reverse().join("");
+}
+
+function research(): string {
+  const slots = G.researchSlots(s);
+  const head = `<div class="tokens center"><b>${s.projects.length}/${slots}</b> research slots in use · <b>${fmt(s.wisdom)}</b> Wisdom</div>
+    <div class="small center">Projects run in real time, even while the app is closed, and are never lost.</div>`;
+  const running = s.projects.map((p) => {
+    const def = RESEARCH.find((r) => r.id === p.id)!;
+    const pct = 100 * (1 - p.left / (def.hours * 3600));
+    return `
+    <div class="row keep">
+      <div class="info"><div class="title">🔬 ${def.name}</div><div class="small">${def.effect}</div>
+      <div class="bar"><div style="width:${pct.toFixed(1)}%"></div></div>
+      <div class="small">${fmtTime(Math.max(0, p.left))} left</div></div>
+    </div>`;
+  }).join("");
+  const avail = G.researchAvailable(s).map((r) => `
+    <div class="row">
+      <div class="info"><div class="title">${r.name} <span class="count">${fmtTime(r.hours * 3600)}</span></div>
+      <div class="small">${r.effect}</div><div class="small flavor">${r.flavor}</div></div>
+      <button class="buy wis" data-action="research" data-id="${r.id}" ${G.canStartResearch(s, r.id) ? "" : "disabled"}>Start<br><span class="small">${fmt(r.cost)} W</span></button>
+    </div>`).join("");
+  const done = s.research.length
+    ? `<div class="small center">Finished: ${s.research.map((id) => RESEARCH.find((r) => r.id === id)!.name).join(", ")}</div>` : "";
+  const shareCtl = G.hasResearch(s, "assistants")
+    ? `<div class="row"><div class="info"><div class="title">Autobuyer budget</div>
+       <div class="small">Autobuyers spend up to ${Math.round(s.autobuyShare * 100)}% of your Tokens</div></div>
+       <button class="buy" data-action="share">Change</button></div>` : "";
+  const locked = RESEARCH.length - s.research.length - s.projects.length - G.researchAvailable(s).length;
+  const more = locked > 0 ? `<div class="small center">${locked} more projects appear as you finish these.</div>` : "";
+  return head + running + shareCtl + avail + more + done;
 }
 
 function wisdom(): string {
@@ -200,6 +238,7 @@ function body(): string {
     case "album": return album();
     case "wisdom": return wisdom();
     case "neolab": return neolab();
+    case "research": return research();
   }
 }
 
@@ -227,6 +266,9 @@ app.addEventListener("pointerdown", (e) => {
     case "rack": G.buyRack(s); break;
     case "trick": G.buyTrick(s, id as never); break;
     case "teacher": G.setTeacher(s, s.teacher === Number(id) ? null : Number(id)); break;
+    case "teacher2": G.setTeacher2(s, s.teacher2 === Number(id) ? null : Number(id)); break;
+    case "research": G.startResearch(s, id as never); break;
+    case "share": s.autobuyShare = s.autobuyShare <= 0.1 ? 1 : Math.round((s.autobuyShare - 0.25) * 100) / 100 || 0.1; if (s.autobuyShare < 0.1) s.autobuyShare = 0.1; break;
     case "wisdom": G.buyWisdom(s, id as never); break;
     case "autograd": s.autoGraduate = !s.autoGraduate; e.preventDefault(); break;
     case "labup": G.buyLab(s, id as never); break;

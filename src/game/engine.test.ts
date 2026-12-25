@@ -191,3 +191,94 @@ describe("Compute", () => {
     expect(G.rackMultiplier(s)).toBe(16);
   });
 });
+
+describe("Research", () => {
+  const ready = () => {
+    const s = G.newGame();
+    s.labsFounded = 2;
+    s.wisdom = 1e7;
+    return s;
+  };
+
+  it("opens after two Neolabs", () => {
+    const s = G.newGame();
+    s.wisdom = 1e7;
+    expect(G.startResearch(s, "assistant")).toBe(false);
+    s.labsFounded = 2;
+    expect(G.startResearch(s, "assistant")).toBe(true);
+  });
+
+  it("costs Wisdom, takes real time, and respects slots and prerequisites", () => {
+    const s = ready();
+    expect(G.startResearch(s, "wisdomwell")).toBe(false); // needs Lab Assistant
+    expect(G.startResearch(s, "assistant")).toBe(true);
+    expect(s.wisdom).toBe(1e7 - 100);
+    expect(G.startResearch(s, "attention2")).toBe(false); // only one slot
+    G.tickResearch(s, 1799);
+    expect(G.hasResearch(s, "assistant")).toBe(false);
+    G.tickResearch(s, 1);
+    expect(G.hasResearch(s, "assistant")).toBe(true);
+    expect(G.researchSlots(s)).toBe(2);
+    expect(G.startResearch(s, "attention2")).toBe(true);
+    expect(G.startResearch(s, "wisdomwell")).toBe(true);
+  });
+
+  it("keeps running while the app is closed, beyond the offline cap", () => {
+    const s = ready();
+    G.startResearch(s, "assistant");
+    G.tickResearch(s, 1800);
+    G.startResearch(s, "wisdomwell"); // 3 hours
+    G.startResearch(s, "attention2"); // 1 hour
+    G.catchUp(s, 100 * 3600);
+    expect(G.hasResearch(s, "wisdomwell")).toBe(true);
+    expect(G.hasResearch(s, "attention2")).toBe(true);
+  });
+
+  it("survives founding a Neolab", () => {
+    const s = ready();
+    s.research = ["wisdomwell", "permatricks"];
+    s.earnedThisRun = 1e30;
+    G.foundNeolab(s, () => 0);
+    expect(s.research).toEqual(["wisdomwell", "permatricks"]);
+  });
+
+  it("Wisdom Well multiplies Wisdom gained by 10", () => {
+    const s = ready();
+    s.earnedThisRun = 1e12;
+    expect(G.wisdomGain(s)).toBe(10);
+    s.research = ["wisdomwell"];
+    expect(G.wisdomGain(s)).toBe(100);
+  });
+
+  it("Daydream Engines gate tier 9", () => {
+    const s = ready();
+    s.earnedThisRun = 1e40;
+    expect(G.tierUnlocked(s, 8)).toBe(false);
+    s.research = ["daydream"];
+    expect(G.tierUnlocked(s, 8)).toBe(true);
+    expect(G.tierUnlocked(s, 9)).toBe(false); // Dream Logic opens 10 to 12
+  });
+
+  it("Permanent Tricks keeps Tricks through retraining", () => {
+    const s = ready();
+    s.research = ["permatricks"];
+    s.tricks = ["coffee", "synthetic"];
+    s.earnedThisRun = 1e9;
+    G.retrain(s, () => 0);
+    expect(s.tricks).toEqual(["coffee", "synthetic"]);
+  });
+
+  it("a second Teacher passes on its trait", () => {
+    const s = ready();
+    s.album = [
+      { name: "Pip", trait: "curious", capability: 9 },
+      { name: "Mochi", trait: "dreamy", capability: 9 },
+    ];
+    G.setTeacher(s, 0);
+    G.setTeacher2(s, 1);
+    expect(s.teacher2).toBe(null); // needs Longer Attention
+    s.research = ["attention2"];
+    G.setTeacher2(s, 1);
+    expect(G.traitStrength(s, "dreamy")).toBe(0.5);
+  });
+});

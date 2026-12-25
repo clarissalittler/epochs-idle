@@ -1,8 +1,8 @@
 # Balance simulation
 
-Output of `npm run sim -- 18`: a greedy bot taps for the first 30 seconds of each run, spends Ideas on Tricks then Learning Rate, builds a Rack whenever one costs under 5% of its Tokens, and trains a new model when Wisdom at least doubles after 5 minutes (until it buys Auto-Graduate). It founds a Neolab once that would add at least half its lifetime Inspiration (`LAB_PATIENCE=0` founds as soon as it can). Real players will be a bit slower.
+Output of `npm run sim -- 72`: a greedy bot taps for the first 30 seconds of each run, spends Ideas on Tricks then Learning Rate, builds a Rack whenever one costs under 5% of its Tokens, and trains a new model when Wisdom at least doubles after 5 minutes (until it buys Auto-Graduate). It founds a Neolab once that would add at least half its lifetime Inspiration (`LAB_PATIENCE=0` founds as soon as it can). It also starts the cheapest available research project whenever a slot is free. The bot plays around the clock, so real players will be slower.
 
-Simulated 18 h. Train a New Model needs 1.0e+9 Tokens; Found a Neolab needs 1.0e+25 in one run.
+Simulated 72 h. Train a New Model needs 1.0e+9 Tokens; Found a Neolab needs 1.0e+25 in one run.
 
 First lab, run by run:
 
@@ -32,13 +32,34 @@ Neolabs founded:
 | --- | --- | --- | --- | --- |
 | 1 | 112.9 | 112.9 | 17 | 13 |
 | 2 | 59.9 | 172.7 | 11 | 22 |
-| 3 | 77.9 | 250.7 | 26 | 36 |
-| 4 | 21.0 | 271.6 | 29 | 54 |
-| 5 | 12.4 | 284.0 | 31 | 70 |
-| 6 | 9.8 | 293.8 | 34 | 98 |
-| 7 | 16.1 | 309.9 | 40 | 147 |
-| 8 | 48.5 | 358.4 | 46 | 220 |
-| 9 | 98.0 | 456.4 | 57 | 330 |
-| 10 | 361.2 | 817.6 | 66 | 495 |
+| 3 | 78.5 | 251.2 | 26 | 36 |
+| 4 | 20.8 | 272.0 | 29 | 54 |
+| 5 | 11.6 | 283.6 | 31 | 69 |
+| 6 | 9.5 | 293.1 | 33 | 97 |
+| 7 | 15.9 | 309.0 | 39 | 146 |
+| 8 | 50.8 | 359.8 | 46 | 219 |
+| 9 | 75.7 | 435.5 | 53 | 328 |
+| 10 | 265.5 | 701.0 | 64 | 492 |
+| 11 | 338.3 | 1039.3 | 74 | 738 |
+| 12 | 1023.2 | 2062.5 | 94 | 1107 |
 
-Now in lab 11: 69 models, current run 13.5 min, earned 4.3e+76. Auto-graduations: 402.
+Research started:
+
+| Project | Started at (h) | Takes (h) |
+| --- | --- | --- |
+| Lab Assistant | 3.2 | 0.5 |
+| Longer Attention | 3.7 | 1 |
+| Wisdom Well | 3.7 | 3 |
+| Overnight Curriculum | 4.7 | 4 |
+| Idea Incubator | 6.8 | 6 |
+| Daydream Engines | 8.8 | 8 |
+| Trait Genetics | 12.8 | 12 |
+| Permanent Tricks | 16.9 | 12 |
+| Milestone Maestro | 25.5 | 16 |
+| Night Owls | 28.9 | 24 |
+| Self-Play | 41.8 | 24 |
+| Inspired Founders | 53.5 | 24 |
+| Teaching Assistants | 53.5 | 48 |
+| Mixture of Experts | 66.8 | 48 |
+
+Now in lab 13: 106 models, current run 136.2 min, earned 1.3e+120. Auto-graduations: 599.

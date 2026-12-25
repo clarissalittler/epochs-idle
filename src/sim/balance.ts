@@ -5,7 +5,7 @@ import {
   newGame, step, buyTierMax, buyTrick, buyLearningRate, buyRack, rackCost, lrCost, ideas,
   tierUnlocked, racksUnlocked, canRetrain, wisdomGain, retrain, buyWisdom, canBuyWisdom, wisdomCost,
   chooseTrait, setTeacher, tap, canFoundNeolab, inspirationGain, foundNeolab, buyLab, canBuyLab, labCost,
-  hasTree, type GameState,
+  hasTree, researchAvailable, startResearch, setTeacher2, type GameState,
 } from "../game/engine";
 
 const hours = Number(process.argv[2] ?? 12);
@@ -29,7 +29,16 @@ function shop(s: GameState) {
   for (let i = s.tiers.length - 1; i >= 0; i--) if (tierUnlocked(s, i)) buyTierMax(s, i);
 }
 
+const researchLog: string[] = [];
+function startProjects(s: GameState) {
+  // Research first: cheapest available project whenever a slot is free.
+  for (const r of researchAvailable(s).sort((a, b) => a.cost - b.cost)) {
+    if (startResearch(s, r.id)) researchLog.push(`| ${r.name} | ${(s.totalSeconds / 3600).toFixed(1)} | ${r.hours} |`);
+  }
+}
+
 function spendWisdom(s: GameState) {
+  startProjects(s);
   // One-time upgrades in list order, then the cheapest repeatable.
   for (let guard = 0; guard < 200; guard++) {
     const oneTime = WISDOM_TREE.find((w) => !w.costGrowth && canBuyWisdom(s, w.id));
@@ -112,7 +121,9 @@ while (s.totalSeconds < hours * 3600) {
     spendWisdom(s);
     chooseTrait(s, s.traitChoices!.includes("curious") ? "curious" : s.traitChoices![0]);
     setTeacher(s, 0);
+    setTeacher2(s, 1);
   }
+  if (Math.floor(s.totalSeconds) % 60 === 0) startProjects(s);
 }
 
 console.log(`Simulated ${hours} h. Train a New Model needs ${fmt(RETRAIN_AT)} Tokens; Found a Neolab needs ${fmt(NEOLAB_AT)} in one run.\n`);
@@ -125,4 +136,8 @@ console.log("\nNeolabs founded:\n");
 console.log("| Lab | Lab length (min) | Total time (min) | Models trained | Inspiration gained |");
 console.log("| --- | --- | --- | --- | --- |");
 for (const r of labRows) console.log(r);
+console.log("\nResearch started:\n");
+console.log("| Project | Started at (h) | Takes (h) |");
+console.log("| --- | --- | --- |");
+for (const r of researchLog) console.log(r);
 console.log(`\nNow in lab ${s.labsFounded + 1}: ${runInLab} models, current run ${mins(s.runSeconds)} min, earned ${fmt(s.earnedThisRun)}. Auto-graduations: ${autoRuns}.`);
