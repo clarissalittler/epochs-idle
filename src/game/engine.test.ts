@@ -174,3 +174,20 @@ describe("Neolab", () => {
     expect(G.scalingPower(s)).toBeCloseTo(1.25);
   });
 });
+
+describe("Compute", () => {
+  it("Racks multiply Token output by (1 + 0.5 x Racks)^2", () => {
+    const s = G.newGame();
+    s.racks = 4;
+    expect(G.rackMultiplier(s)).toBe(9);
+    s.racks = 10;
+    expect(G.rackMultiplier(s)).toBe(36);
+  });
+
+  it("Lasting Racks raises each Rack to +75%", () => {
+    const s = G.newGame();
+    s.racks = 4;
+    s.tree = ["lasting"];
+    expect(G.rackMultiplier(s)).toBe(16);
+  });
+});

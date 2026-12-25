@@ -83,13 +83,12 @@ export function albumMultiplier(s: GameState): number {
 }
 
 /**
- * Racks add to the multiplier rather than compounding. Compounding Racks scale with a power
- * of the previous run's Tokens, which made each run's peak a power of the last one's and
- * runs blew up double-exponentially.
+ * Racks: (1 + per × racks) ^ RACKS.power. A polynomial in the Rack count stays safe because
+ * Racks grow with the log of Tokens; compounding (per ^ racks) made runs blow up.
  */
 export function rackMultiplier(s: GameState): number {
   const per = hasTree(s, "lasting") ? RACKS.lastingAdd : RACKS.addPerRack;
-  return (1 + per * s.racks) * (has(s, "distill") ? 1 + 0.01 * s.lrLevel : 1);
+  return Math.pow(1 + per * s.racks, RACKS.power) * (has(s, "distill") ? 1 + 0.01 * s.lrLevel : 1);
 }
 
 export const lrPerLevel = (s: GameState) =>

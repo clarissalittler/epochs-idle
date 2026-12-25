@@ -27,7 +27,7 @@ export const MILESTONE_EVERY = 25;
 /** Learning Rate is bought with Ideas. */
 export const LEARNING_RATE = { baseCost: 4, costGrowth: 2.5, speedPerLevel: 1.06, openOfficeSpeed: 1.08 };
 
-export const RACKS = { baseCost: 1e4, costGrowth: 8, cheapGrowth: 4, addPerRack: 0.5, lastingAdd: 0.75, unlockAt: 1e6 };
+export const RACKS = { baseCost: 1e4, costGrowth: 8, cheapGrowth: 4, addPerRack: 0.5, lastingAdd: 0.75, power: 2, unlockAt: 1e6 };
 
 // ---------- Ideas: the Tricks currency ----------
 // Total Ideas earned in a run = floor(multiplier × (Tokens earned this run)^(1/4)).

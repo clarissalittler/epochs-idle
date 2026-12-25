@@ -70,6 +70,14 @@ function tabs(): string {
   return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}</nav>`;
 }
 
+function nextRackGain(): string {
+  const now = G.rackMultiplier(s);
+  s.racks++;
+  const next = G.rackMultiplier(s);
+  s.racks--;
+  return ((next / now - 1) * 100).toFixed(0);
+}
+
 function lab(): string {
   const rows = TIERS.map((def, i) => {
     if (!G.tierUnlocked(s, i)) return "";
@@ -93,7 +101,7 @@ function lab(): string {
   const rack = G.racksUnlocked(s) ? `
     <div class="row keep">
       <div class="info"><div class="title">Compute Rack <span class="count">${s.racks}</span></div>
-      <div class="small">Each adds to Token output (now ×${fmt(G.rackMultiplier(s))}). Racks stay when you train a new model.</div></div>
+      <div class="small">Token output ×${fmt(G.rackMultiplier(s))}, next Rack +${nextRackGain()}%. Racks stay when you train a new model.</div></div>
       <button class="buy" data-action="rack" ${s.tokens < G.rackCost(s) ? "disabled" : ""}>Build<br><span class="small">${fmt(G.rackCost(s))}</span></button>
     </div>` : "";
   return bulk + rack + rows + teaser;
