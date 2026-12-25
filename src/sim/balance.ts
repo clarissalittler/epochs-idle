@@ -1,11 +1,15 @@
 // Balance simulator: a simple greedy bot plays the game and reports run and lab lengths.
 // Usage: npm run sim -- [hours=12] [verbose]
-import { TRICKS, WISDOM_TREE, LAB_UPGRADES, RETRAIN_AT, NEOLAB_AT } from "../game/config";
+import { BUILDINGS, TRICKS, WISDOM_TREE, LAB_UPGRADES, RETRAIN_AT, NEOLAB_AT } from "../game/config";
 import {
   newGame, step, buyTierMax, buyTrick, buyLearningRate, buyRack, rackCost, lrCost, ideas,
   tierUnlocked, racksUnlocked, canRetrain, wisdomGain, retrain, buyWisdom, canBuyWisdom, wisdomCost,
   chooseTrait, setTeacher, tap, canFoundNeolab, inspirationGain, foundNeolab, buyLab, canBuyLab, labCost,
-  hasTree, type GameState,
+  hasTree, researchAvailable, startResearch, setTeacher2, type GameState,
+  datacenterUnlocked, buySolar, solarCost, buyHardware, nextHardware, buyPrefab, prefabCost, overclock,
+  domainsUnlocked, setDomain, domainLevel,
+  canRelease, delightGain, releaseDay, buyBuilding, buildingCost,
+  contributeToWonder, donateModel, currentWonder, neolabTarget, building,
 } from "../game/engine";
 
 const hours = Number(process.argv[2] ?? 12);
@@ -29,7 +33,42 @@ function shop(s: GameState) {
   for (let i = s.tiers.length - 1; i >= 0; i--) if (tierUnlocked(s, i)) buyTierMax(s, i);
 }
 
+const researchLog: string[] = [];
+function startProjects(s: GameState) {
+  // Research first: cheapest available project whenever a slot is free.
+  for (const r of researchAvailable(s).sort((a, b) => a.cost - b.cost)) {
+    if (startResearch(s, r.id)) researchLog.push(`| ${r.name} | ${(s.totalSeconds / 3600).toFixed(1)} | ${r.hours} |`);
+  }
+}
+
+const dcLog: string[] = [];
+const releaseRows: string[] = [];
+const wonderLog: string[] = [];
+// Study each Domain up to Mastery in this order.
+const DOMAIN_ORDER = ["astronomy", "gardening", "tinkering", "storytelling", "music", "cooking"] as const;
+function pickDomain(s: GameState) {
+  if (!domainsUnlocked(s)) return;
+  const next = DOMAIN_ORDER.find((d) => domainLevel(s, d) < 25) ?? "astronomy";
+  if (s.domain !== next) setDomain(s, next);
+}
+
+function runDatacenter(s: GameState) {
+  if (!datacenterUnlocked(s)) return;
+  overclock(s);
+  const t = (s.totalSeconds / 3600).toFixed(1);
+  for (;;) {
+    const hw = nextHardware(s);
+    if (hw && s.kilowatts >= hw.cost) { buyHardware(s); dcLog.push(`| ${hw.name} | ${t} |`); continue; }
+    const goal = hw ? hw.cost : Infinity;
+    if (solarCost(s) <= Math.min(goal / 4, prefabCost(s)) && buySolar(s)) continue;
+    if (prefabCost(s) <= goal / 3 && buyPrefab(s)) { dcLog.push(`| Prefab Racks ${s.prefab} | ${t} |`); continue; }
+    if (!hw && solarCost(s) <= prefabCost(s) && buySolar(s)) continue;
+    break;
+  }
+}
+
 function spendWisdom(s: GameState) {
+  startProjects(s);
   // One-time upgrades in list order, then the cheapest repeatable.
   for (let guard = 0; guard < 200; guard++) {
     const oneTime = WISDOM_TREE.find((w) => !w.costGrowth && canBuyWisdom(s, w.id));
@@ -83,6 +122,24 @@ while (s.totalSeconds < hours * 3600) {
     console.log(`  t=${mins(s.runSeconds)}m tokens=${fmt(s.tokens)} ideas=${ideas(s)} lr=${s.lrLevel} racks=${s.racks} tiers=${s.tiers.map((t) => t.bought).join("/")}`);
   }
 
+  // Release Day as soon as it pays Delight (or Neolabs can't go further); build the Lighthouse
+  // first, then the cheapest building.
+  if (canRelease(s) && (delightGain(s) > 0 || neolabTarget(s) > 1e299)) {
+    const g = releaseDay(s, rng);
+    releaseRows.push(`| ${s.releases} | ${(s.totalSeconds / 3600).toFixed(1)} | ${g} |`);
+    for (;;) {
+      const b = building(s, "lighthouse") === 0 ? BUILDINGS.find((x) => x.id === "lighthouse")!
+        : [...BUILDINGS].sort((x, y) => buildingCost(s, x.id) - buildingCost(s, y.id))[0];
+      if (!buyBuilding(s, b.id)) break;
+    }
+    inspirationTotal = 0;
+    labStart = s.totalSeconds;
+    runInLab = 0;
+    spendWisdom(s);
+    chooseTrait(s, s.traitChoices!.includes("curious") ? "curious" : s.traitChoices![0]);
+    continue;
+  }
+
   // Found a Neolab when it at least doubles lifetime Inspiration.
   if (canFoundNeolab(s) && inspirationGain(s) >= Math.max(1, inspirationTotal * LAB_PATIENCE)) {
     const g = inspirationGain(s);
@@ -97,6 +154,14 @@ while (s.totalSeconds < hours * 3600) {
     continue;
   }
 
+  if (Math.floor(s.totalSeconds) % 60 === 0) {
+    runDatacenter(s);
+    pickDomain(s);
+    const w = currentWonder(s);
+    contributeToWonder(s);
+    while (donateModel(s));
+    if (w && !currentWonder(s)?.id.includes(w.id) && s.wonders.includes(w.id)) wonderLog.push(`| ${w.name} | ${(s.totalSeconds / 3600).toFixed(1)} |`);
+  }
   // Manual retraining (until Auto-Graduate is bought): when Wisdom at least doubles and the
   // run has had 5 minutes, or Wisdom gain would be 10x, or the run has dragged past 30 minutes.
   if (hasTree(s, "autograd")) continue;
@@ -112,7 +177,9 @@ while (s.totalSeconds < hours * 3600) {
     spendWisdom(s);
     chooseTrait(s, s.traitChoices!.includes("curious") ? "curious" : s.traitChoices![0]);
     setTeacher(s, 0);
+    setTeacher2(s, 1);
   }
+  if (Math.floor(s.totalSeconds) % 60 === 0) startProjects(s);
 }
 
 console.log(`Simulated ${hours} h. Train a New Model needs ${fmt(RETRAIN_AT)} Tokens; Found a Neolab needs ${fmt(NEOLAB_AT)} in one run.\n`);
@@ -125,4 +192,25 @@ console.log("\nNeolabs founded:\n");
 console.log("| Lab | Lab length (min) | Total time (min) | Models trained | Inspiration gained |");
 console.log("| --- | --- | --- | --- | --- |");
 for (const r of labRows) console.log(r);
+console.log("\nResearch started:\n");
+console.log("| Project | Started at (h) | Takes (h) |");
+console.log("| --- | --- | --- |");
+for (const r of researchLog) console.log(r);
+console.log("\nDatacenter purchases:\n");
+console.log("| Purchase | At (h) |");
+console.log("| --- | --- |");
+for (const r of dcLog) console.log(r);
+console.log("\nRelease Days:\n");
+console.log("| Release | At (h) | Delight gained |");
+console.log("| --- | --- | --- |");
+releaseRows.forEach((r, i) => { if (i < 20 || (i + 1) % 100 === 0) console.log(r); });
+if (releaseRows.length > 20) console.log(`(${releaseRows.length} Release Days in all; after the first 20, every 100th is shown.)`);
+console.log(`Town at the end: ${BUILDINGS.map((b) => `${b.name} ${s.town[b.id] ?? 0}`).join(", ")}.`);
+console.log("\nWonders finished:\n");
+console.log("| Wonder | At (h) |");
+console.log("| --- | --- |");
+for (const r of wonderLog) console.log(r);
+console.log(`Goodwill unspent: ${s.goodwill}, wonder parts: ${JSON.stringify(s.wonderParts)}, kW ${s.kilowatts.toFixed(0)}, requests now: ${s.requests.map((r) => `${r.kind}${r.done ? " done" : ""}`).join(", ")}.`);
+console.log(`\nDomain levels at the end: ${DOMAIN_ORDER.map((d) => `${d} ${domainLevel(s, d)}`).join(", ")}.`);
+console.log(`\nDatacenter at the end: Solar Garden Lv ${s.solar}, ${s.kilowatts.toFixed(1)} kW banked, Prefab Lv ${s.prefab}.`);
 console.log(`\nNow in lab ${s.labsFounded + 1}: ${runInLab} models, current run ${mins(s.runSeconds)} min, earned ${fmt(s.earnedThisRun)}. Auto-graduations: ${autoRuns}.`);

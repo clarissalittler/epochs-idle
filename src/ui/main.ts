@@ -1,10 +1,10 @@
 import "./style.css";
-import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
+import { TIERS, TRICKS, TRAITS, WISDOM_TREE, LAB_UPGRADES, RESEARCH, HARDWARE, COOLING, PREFAB, SOLAR, DOMAINS, DOMAIN_XP, domainLevelCost, BREAKTHROUGHS, BREAKTHROUGH_TIERS, BUILDINGS, delightFor, WONDERS, MILESTONES, RETRAIN_AT, type TraitId } from "../game/config";
 import * as G from "../game/engine";
 import { fmt, fmtTime } from "../game/format";
 import { load, save, wipe } from "../game/save";
 
-type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab";
+type Tab = "lab" | "tricks" | "album" | "wisdom" | "neolab" | "research" | "datacenter" | "domains" | "breakthroughs" | "town" | "friends";
 let tab: Tab = (new URLSearchParams(location.search).get("tab") as Tab) || "lab";
 let buyMax = false;
 let awayNote: string | null = null;
@@ -67,7 +67,15 @@ function retrainBar(): string {
 function tabs(): string {
   const t = (id: Tab, label: string, show = true) =>
     show ? `<button class="tab ${tab === id ? "on" : ""}" data-action="tab" data-id="${id}">${label}</button>` : "";
-  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}</nav>`;
+  return `<nav>${t("lab", "Lab")}${t("tricks", "Tricks", G.tricksUnlocked(s))}${t("album", "Album", s.album.length > 0)}${t("wisdom", "Wisdom", s.wisdomEarned > 0 || s.wisdom > 0)}${t("neolab", "Neolab", G.neolabUnlocked(s))}${t("research", "Research", G.researchUnlocked(s))}${t("datacenter", "Datacenter", G.datacenterUnlocked(s))}${t("domains", "Domains", G.domainsUnlocked(s))}${t("breakthroughs", "Breakthroughs", G.breakthroughsUnlocked(s))}${t("town", "Town", G.releaseUnlocked(s))}${t("friends", "Friends", G.friendlyLabsUnlocked(s))}</nav>`;
+}
+
+function nextRackGain(): string {
+  const now = G.rackMultiplier(s);
+  s.racks++;
+  const next = G.rackMultiplier(s);
+  s.racks--;
+  return ((next / now - 1) * 100).toFixed(0);
 }
 
 function lab(): string {
@@ -93,7 +101,7 @@ function lab(): string {
   const rack = G.racksUnlocked(s) ? `
     <div class="row keep">
       <div class="info"><div class="title">Compute Rack <span class="count">${s.racks}</span></div>
-      <div class="small">Each adds to Token output (now ×${fmt(G.rackMultiplier(s))}). Racks stay when you train a new model.</div></div>
+      <div class="small">Token output ×${fmt(G.rackMultiplier(s))}, next Rack +${nextRackGain()}%. Racks stay when you train a new model.</div></div>
       <button class="buy" data-action="rack" ${s.tokens < G.rackCost(s) ? "disabled" : ""}>Build<br><span class="small">${fmt(G.rackCost(s))}</span></button>
     </div>` : "";
   return bulk + rack + rows + teaser;
@@ -118,13 +126,202 @@ function tricks(): string {
 }
 
 function album(): string {
-  const bonus = `<div class="small center">The Family Album boosts Token output ×${fmt(G.albumMultiplier(s))}. Pick a Teacher to pass on half of its trait.</div>`;
-  return bonus + s.album.map((a, i) => `
-    <div class="row ${s.teacher === i ? "teacher" : ""}">
+  const two = G.hasResearch(s, "attention2");
+  const bonus = `<div class="small center">The Family Album boosts Token output ×${fmt(G.albumMultiplier(s))}. Pick a Teacher to pass on half of its trait${two ? ", and a second Teacher too" : ""}.</div>`;
+  return bonus + s.album.map((a, i) => {
+    const isT = s.teacher === i;
+    const isT2 = s.teacher2 === i;
+    const second = two && !isT
+      ? `<button class="buy wis" data-action="teacher2" data-id="${i}">${isT2 ? "2nd ✓" : "2nd Teacher"}</button>` : "";
+    return `
+    <div class="row ${isT || isT2 ? "teacher" : ""}">
       <div class="info"><div class="title">🎓 ${a.name} <span class="trait">${traitName(a.trait)}</span></div>
       <div class="small">Reached Capability ${a.capability.toFixed(1)}</div></div>
-      <button class="buy" data-action="teacher" data-id="${i}">${s.teacher === i ? "Teacher ✓" : "Make Teacher"}</button>
-    </div>`).reverse().join("");
+      <button class="buy" data-action="teacher" data-id="${i}">${isT ? "Teacher ✓" : "Make Teacher"}</button>${second}
+    </div>`;
+  }).reverse().join("");
+}
+
+function research(): string {
+  const slots = G.researchSlots(s);
+  const head = `<div class="tokens center"><b>${s.projects.length}/${slots}</b> research slots in use · <b>${fmt(s.wisdom)}</b> Wisdom</div>
+    <div class="small center">Projects run in real time, even while the app is closed, and are never lost.</div>`;
+  const running = s.projects.map((p) => {
+    const def = RESEARCH.find((r) => r.id === p.id)!;
+    const pct = 100 * (1 - p.left / (def.hours * 3600));
+    return `
+    <div class="row keep">
+      <div class="info"><div class="title">🔬 ${def.name}</div><div class="small">${def.effect}</div>
+      <div class="bar"><div style="width:${pct.toFixed(1)}%"></div></div>
+      <div class="small">${fmtTime(Math.max(0, p.left))} left</div></div>
+    </div>`;
+  }).join("");
+  const avail = G.researchAvailable(s).map((r) => `
+    <div class="row">
+      <div class="info"><div class="title">${r.name} <span class="count">${fmtTime(r.hours * 3600)}</span></div>
+      <div class="small">${r.effect}</div><div class="small flavor">${r.flavor}</div></div>
+      <button class="buy wis" data-action="research" data-id="${r.id}" ${G.canStartResearch(s, r.id) ? "" : "disabled"}>Start<br><span class="small">${fmt(r.cost)} W</span></button>
+    </div>`).join("");
+  const done = s.research.length
+    ? `<div class="small center">Finished: ${s.research.map((id) => RESEARCH.find((r) => r.id === id)!.name).join(", ")}</div>` : "";
+  const shareCtl = G.hasResearch(s, "assistants")
+    ? `<div class="row"><div class="info"><div class="title">Autobuyer budget</div>
+       <div class="small">Autobuyers spend up to ${Math.round(s.autobuyShare * 100)}% of your Tokens</div></div>
+       <button class="buy" data-action="share">Change</button></div>` : "";
+  const locked = RESEARCH.length - s.research.length - s.projects.length - G.researchAvailable(s).length;
+  const more = locked > 0 ? `<div class="small center">${locked} more projects appear as you finish these.</div>` : "";
+  return head + running + shareCtl + avail + more + done;
+}
+
+function datacenter(): string {
+  const kw = (n: number) => `${fmt(n)} kW`;
+  const head = `<div class="tokens center"><b>${kw(s.kilowatts)}</b> banked · +${fmt(G.kwPerSecond(s) * 3600)} kW per hour</div>
+    <div class="small center">The Solar Garden hums along in real time, even while the app is closed. Nothing here ever resets.</div>`;
+  const row = (title: string, small: string, action: string, label: string, ok: boolean, extra = "") => `
+    <div class="row ${extra}">
+      <div class="info"><div class="title">${title}</div><div class="small">${small}</div></div>
+      <button class="buy kw" data-action="${action}" ${ok ? "" : "disabled"}>${label}</button>
+    </div>`;
+  const cur = HARDWARE[s.hardware];
+  const next = G.nextHardware(s);
+  let cool: string;
+  if (s.overclockLeft > 0) cool = `<div class="row keep"><div class="info"><div class="title">❄️ Overclocked!</div>
+      <div class="small">Racks count double for ${fmtTime(s.overclockLeft)} more</div>
+      <div class="bar"><div style="width:${(100 * s.overclockLeft / COOLING.overclockSeconds).toFixed(1)}%"></div></div></div></div>`;
+  else if (s.cooldownLeft > 0) cool = `<div class="row"><div class="info"><div class="title">Cooling down</div>
+      <div class="small">The fans need ${fmtTime(s.cooldownLeft)} to catch their breath</div></div></div>`;
+  else cool = row("Overclock", `Racks count double for ${fmtTime(COOLING.overclockSeconds)}, then a ${fmtTime(COOLING.cooldownSeconds)} cooldown`, "overclock", "Go!", G.canOverclock(s));
+  return head +
+    row(`🌻 Solar Garden <span class="count">Lv ${s.solar}</span>`, `+${SOLAR.kwPerLevelPerHour} kW per hour per level`, "solar", kw(G.solarCost(s)), s.kilowatts >= G.solarCost(s)) +
+    `<div class="row keep"><div class="info"><div class="title">🖥️ ${cur.name}</div><div class="small">Rack bonus is (1 + per Rack)^${cur.power}</div><div class="small flavor">${cur.flavor}</div></div></div>` +
+    (next ? row(`Upgrade to ${next.name}`, `Rack exponent ${cur.power} → ${next.power}. <span class="flavor">${next.flavor}</span>`, "hardware", kw(next.cost), s.kilowatts >= next.cost)
+          : `<div class="small center">You have the finest hardware in the known universe.</div>`) +
+    row(`📦 Prefab Racks <span class="count">Lv ${s.prefab}</span>`, `New Neolabs start with ${s.prefab * PREFAB.racksPerLevel} Racks (+${PREFAB.racksPerLevel} per level)`, "prefab", kw(G.prefabCost(s)), s.kilowatts >= G.prefabCost(s)) +
+    cool;
+}
+
+function domains(): string {
+  const xp = G.domainXpGain(s);
+  const head = `<div class="tokens center">${s.domain ? `Your models study <b>${DOMAINS.find((d) => d.id === s.domain)!.name}</b>` : "Pick a Domain for your models to study"}</div>
+    <div class="small center">Each model that graduates gives its Domain XP equal to its Capability${xp ? ` (this one: ${fmt(xp)} XP)` : ""}. Domain levels never reset, and level ${DOMAIN_XP.mastery} is Mastery, which doubles the perk.</div>`;
+  return head + DOMAINS.map((d) => {
+    const st = s.domains[d.id] ?? { level: 0, xp: 0 };
+    const need = domainLevelCost(st.level);
+    const mastered = st.level >= DOMAIN_XP.mastery;
+    const on = s.domain === d.id;
+    return `
+    <div class="row ${on ? "keep" : ""}">
+      <div class="info"><div class="title">${d.icon} ${d.name} <span class="count">Lv ${st.level}${mastered ? " ⭐ Mastered" : ""}</span></div>
+      <div class="small">${d.perk}${mastered ? " (doubled)" : ""}</div>
+      <div class="bar"><div style="width:${(100 * st.xp / need).toFixed(1)}%"></div></div>
+      <div class="small flavor">${fmt(st.xp)} / ${fmt(need)} XP · ${d.flavor}</div></div>
+      <button class="buy" data-action="domain" data-id="${d.id}" ${on ? "disabled" : ""}>${on ? "Studying" : "Study"}</button>
+    </div>`;
+  }).join("");
+}
+
+function breakthroughs(): string {
+  const c = s.challenge;
+  let head = `<div class="small center">Breakthroughs are challenge runs with different rules. Starting one restarts your current run without graduating it. Reach the goal to clear it for a permanent reward, then the run carries on normally. Each has three tiers.</div>`;
+  if (s.challengeNote) head = `<div class="tokens center small">${s.challengeNote}</div>` + head;
+  if (c) {
+    const def = G.breakthroughDef(c.id);
+    const goal = def.goals[c.tier];
+    const limit = def.limits?.[c.tier];
+    const pct = Math.min(100, 100 * Math.log10(Math.max(1, s.earnedThisRun)) / Math.log10(goal));
+    head += `<div class="row keep"><div class="info"><div class="title">⚡ ${def.name} ${BREAKTHROUGH_TIERS[c.tier]}</div>
+      <div class="small">${def.rule}. Goal: ${fmt(goal)} Tokens this run${limit ? ` within ${fmtTime(limit)} (${fmtTime(Math.max(0, limit - s.runSeconds))} left)` : ""}.</div>
+      <div class="bar"><div style="width:${pct.toFixed(1)}%"></div></div></div>
+      <button class="buy" data-action="abandon">Give up</button></div>`;
+  }
+  return head + BREAKTHROUGHS.map((b) => {
+    const done = G.cleared(s, b.id);
+    const maxed = done >= b.goals.length;
+    const goal = maxed ? "" : ` Next goal (${BREAKTHROUGH_TIERS[done]}): ${fmt(b.goals[done])} Tokens${b.limits ? ` within ${fmtTime(b.limits[done])}` : ""}.`;
+    return `
+    <div class="row ${maxed ? "owned" : ""}">
+      <div class="info"><div class="title">${b.name} <span class="count">${done}/${b.goals.length}</span></div>
+      <div class="small">Rule: ${b.rule}.${goal}</div><div class="small flavor">Reward: ${b.reward}</div></div>
+      <button class="buy wis" data-action="breakthrough" data-id="${b.id}" ${G.canStartBreakthrough(s, b.id) ? "" : "disabled"}>${maxed ? "Cleared" : "Start"}</button>
+    </div>`;
+  }).join("");
+}
+
+const TOWNSFOLK = ["🧑‍🌾", "👩‍🍳", "🧒", "👵", "🧑‍🎨", "🐕", "🚲", "🧑‍🏫", "👨‍👧", "🐈", "🎈", "🧑‍🔬"];
+function town(): string {
+  const gain = G.delightGain(s);
+  const need = G.releaseLabsNeeded(s);
+  const release = G.canRelease(s)
+    ? `<button class="retrain neo" data-action="release">🎉 Release Day (+${fmt(gain)} Delight)</button>
+       <div class="small center">Your models go out into the world. Neolabs, Inspiration and Neolab upgrades reset. Research, Domains, the Datacenter, Breakthrough rewards and the town all stay.</div>`
+    : `<div class="retrain off small">Release Day needs ${need} Neolabs founded since the last one (you have ${s.labsFounded}). Delight waiting: ${fmt(Math.max(0, delightFor(s.inspirationLifetime) - s.delightEarned))}</div>`;
+  const built = BUILDINGS.filter((b) => G.building(s, b.id) > 0);
+  const people = Math.min(24, s.releases * 2 + built.reduce((t, b) => t + G.building(s, b.id), 0));
+  const scene = `<div class="town">${built.map((b) => b.icon).join(" ") || "🌄"}<br>${Array.from({ length: people }, (_, i) => TOWNSFOLK[i % TOWNSFOLK.length]).join("")}</div>`;
+  const head = `<div class="tokens center"><b>${fmt(s.delight)}</b> Delight to spend · ${s.releases} Release Day${s.releases === 1 ? "" : "s"}</div>`;
+  const rows = BUILDINGS.map((b) => {
+    const lv = G.building(s, b.id);
+    const cost = G.buildingCost(s, b.id);
+    return `
+    <div class="row ${lv ? "keep" : ""}">
+      <div class="info"><div class="title">${b.icon} ${b.name} ${lv ? `<span class="count">Lv ${lv}</span>` : ""}</div>
+      <div class="small">${b.effect}</div><div class="small flavor">${b.flavor}</div></div>
+      <button class="buy neo" data-action="building" data-id="${b.id}" ${s.delight >= cost ? "" : "disabled"}>${fmt(cost)} 💛</button>
+    </div>`;
+  }).join("");
+  const autos = (G.autoFoundUnlocked(s) ? `<label class="small toggle"><input type="checkbox" data-action="autofound" ${s.autoFound ? "checked" : ""}> Auto-found Neolabs</label>` : "") +
+    (G.autoReleaseUnlocked(s) ? `<label class="small toggle"><input type="checkbox" data-action="autorelease" ${s.autoRelease ? "checked" : ""}> Auto Release Day (whenever it pays Delight)</label>` : "");
+  return release + scene + head + autos + rows;
+}
+function requestText(r: G.Request): string {
+  switch (r.kind) {
+    case "run": return `"Could one of your models earn ${fmt(r.target)} Tokens in a single run? We'd love to hear it."`;
+    case "labs": return `"Found ${fmt(r.target)} new Neolabs and we'll send a housewarming cake."`;
+    case "domain": {
+      const d = DOMAINS.find((x) => x.id === r.domain)!;
+      return `"Graduate ${fmt(r.target)} models who studied ${d.icon} ${d.name}. We're starting a club!"`;
+    }
+    case "kw": return `"Gather ${fmt(r.target)} kW of sunshine with your Solar Garden?"`;
+  }
+}
+
+function friends(): string {
+  const day = 86400 - (s.clock % 86400);
+  const head = `<div class="tokens center"><b>${fmt(s.goodwill)}</b> Goodwill</div>
+    <div class="small center">Friendly labs post requests. New daily ones arrive in ${fmtTime(day)}; missing a day costs nothing.</div>`;
+  const reqs = s.requests.map((r) => {
+    const pct = r.kind === "run"
+      ? 100 * Math.log10(Math.max(1, r.progress)) / Math.log10(r.target)
+      : 100 * r.progress / r.target;
+    return `
+    <div class="row ${r.done ? "owned" : r.weekly ? "keep" : ""}">
+      <div class="info"><div class="title">${r.weekly ? "⭐ Weekly: " : ""}${r.weekly ? r.lab : r.lab[0].toUpperCase() + r.lab.slice(1)}</div>
+      <div class="small">${requestText(r)}</div>
+      <div class="bar"><div style="width:${Math.min(100, pct).toFixed(1)}%"></div></div></div>
+      <div class="count">${r.done ? "Done ✓" : `+${r.reward} 🤝`}</div>
+    </div>`;
+  }).join("");
+  let wonders = "";
+  if (G.wondersUnlocked(s)) {
+    const w = G.currentWonder(s);
+    const built = WONDERS.filter((x) => G.hasWonder(s, x.id)).map((x) => `${x.icon} ${x.name}`).join(" · ");
+    wonders = `<h3 class="center">Wonders</h3>${built ? `<div class="small center">Built: ${built}</div>` : ""}`;
+    if (w) {
+      const p = G.wonderParts(s, w.id);
+      const part = (have: number, need: number, label: string) => need > 0 ? `<div class="small">${label}: ${fmt(have)} / ${fmt(need)}</div><div class="bar"><div style="width:${(100 * have / need).toFixed(1)}%"></div></div>` : "";
+      wonders += `
+      <div class="row keep"><div class="info"><div class="title">${w.icon} ${w.name}</div>
+        <div class="small">${w.effect}</div><div class="small flavor">${w.flavor}</div>
+        ${part(p.goodwill, w.goodwill, "Goodwill")}${part(p.kw, w.kw, "Kilowatts")}${part(p.models, w.models, "Models from the Album")}</div>
+        <div class="col">
+          <button class="buy neo" data-action="contribute" ${s.goodwill > 0 && p.goodwill < w.goodwill || s.kilowatts >= 1 && p.kw < w.kw ? "" : "disabled"}>Give</button>
+          ${w.models ? `<button class="buy" data-action="donate" ${s.album.length && p.models < w.models ? "" : "disabled"}>Donate a model</button>` : ""}
+        </div></div>`;
+    } else wonders += `<div class="small center">Every Wonder is built. The world is a lovelier place.</div>`;
+  } else {
+    wonders = `<div class="small center">Build the 🗼 Lighthouse in the town to start on Wonders.</div>`;
+  }
+  return head + reqs + wonders;
 }
 
 function wisdom(): string {
@@ -192,12 +389,19 @@ function body(): string {
     case "album": return album();
     case "wisdom": return wisdom();
     case "neolab": return neolab();
+    case "research": return research();
+    case "datacenter": return datacenter();
+    case "domains": return domains();
+    case "breakthroughs": return breakthroughs();
+    case "town": return town();
+    case "friends": return friends();
   }
 }
 
 let last = "";
 function render() {
-  const html = header() + tabs() + `<main>${body()}</main>` +
+  const banner = s.challenge ? `<div class="small center challenge">⚡ Breakthrough: ${G.breakthroughDef(s.challenge.id).name} ${BREAKTHROUGH_TIERS[s.challenge.tier]}</div>` : "";
+  const html = header() + tabs() + banner + `<main>${body()}</main>` +
     `<footer class="small"><button class="link" data-action="reset">Wipe save</button></footer>` + modal();
   if (html !== last) {
     app.innerHTML = html;
@@ -219,7 +423,29 @@ app.addEventListener("pointerdown", (e) => {
     case "rack": G.buyRack(s); break;
     case "trick": G.buyTrick(s, id as never); break;
     case "teacher": G.setTeacher(s, s.teacher === Number(id) ? null : Number(id)); break;
+    case "teacher2": G.setTeacher2(s, s.teacher2 === Number(id) ? null : Number(id)); break;
+    case "research": G.startResearch(s, id as never); break;
+    case "share": s.autobuyShare = s.autobuyShare <= 0.1 ? 1 : Math.round((s.autobuyShare - 0.25) * 100) / 100 || 0.1; if (s.autobuyShare < 0.1) s.autobuyShare = 0.1; break;
     case "wisdom": G.buyWisdom(s, id as never); break;
+    case "solar": G.buySolar(s); break;
+    case "hardware": G.buyHardware(s); break;
+    case "prefab": G.buyPrefab(s); break;
+    case "overclock": G.overclock(s); break;
+    case "domain": G.setDomain(s, id as never); break;
+    case "breakthrough":
+      if (confirm("Start this Breakthrough? Your current run restarts without graduating.")) G.startBreakthrough(s, id as never);
+      break;
+    case "abandon": G.abandonBreakthrough(s); break;
+    case "building": G.buyBuilding(s, id as never); break;
+    case "contribute": G.contributeToWonder(s); break;
+    case "autofound": s.autoFound = !s.autoFound; e.preventDefault(); break;
+    case "autorelease": s.autoRelease = !s.autoRelease; e.preventDefault(); break;
+    case "donate": G.donateModel(s); break;
+    case "release":
+      if (confirm("Hold Release Day? Neolabs, Inspiration and Neolab upgrades reset; the town, research, Domains and the Datacenter stay.")) {
+        G.releaseDay(s); tab = "town"; save(s, now());
+      }
+      break;
     case "autograd": s.autoGraduate = !s.autoGraduate; e.preventDefault(); break;
     case "labup": G.buyLab(s, id as never); break;
     case "neolab":
